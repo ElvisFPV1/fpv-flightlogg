@@ -1,0 +1,98 @@
+# FPV Flightlogg
+
+Nettapp som analyserer blackbox-logger fra FPV-droner med **Betaflight** og **INAV**. Flyruta vises i et 3D-kart med avspilling, og du får grafer og eksport. Alt kjører lokalt i nettleseren, og loggfiler lastes aldri opp noe sted.
+
+**Åpne appen:** <https://elvisfpv1.github.io/fpv-flightlogg/>
+
+## Kom i gang
+
+Krever Node.js 20 eller nyere.
+
+```bash
+npm install
+npm run dev        # åpner på http://localhost:5173
+```
+
+Andre kommandoer:
+
+```bash
+npm test           # parser- og eksporttester mot loggene i ../testlogger
+npm run build      # produksjonsbygg i dist/ (statiske filer)
+npm run preview    # server dist/ lokalt
+```
+
+**3D-terreng:** Lag et gratis token på <https://ion.cesium.com> og lim det inn under **Innstillinger**. Uten token vises ruta over en flat jordklode, med flyfoto fra Esri, topokart fra Kartverket eller OpenStreetMap.
+
+## Funksjoner
+
+**Innlesing**
+- Dra og slipp eller åpne `.bbl`, `.bfl` eller `.txt`. CSV fra Blackbox Explorer støttes også (beta).
+- Firmware og versjon gjenkjennes automatisk fra headeren.
+- Filer med flere flyturer viser en liste du kan velge fra.
+- Parseren leser I-, P-, G- (GPS), H- (GPS-hjem), S- (slow) og E-frames (events). Den kjører i en Web Worker.
+- Ødelagte frames hoppes over og telles. Hvis loggen ender i søppel (for eksempel full flash), kuttes halen automatisk og du får en advarsel.
+
+**3D-kart (CesiumJS)**
+- Flyruta vises som en 3D-linje, fargekodet etter fart, høyde, gass, batterispenning eller RSSI. Skyggen av ruta vises på bakken.
+- En dronemodell (quad, eller fly for INAV-fly) spilles av langs ruta. Den orienteres etter roll, pitch og heading.
+- Fire kameraer: fritt, følgekamera, ovenfra og FPV (med justerbar kameravinkel).
+- Hjem, arm/disarm, failsafe og GPS-rescue/RTH er markert på ruta.
+- Høyden kan hentes fra GPS over hjem, barometer eller rå GPS-høyde (moh.). Du kan justere den manuelt, eller trykke «Mot terreng».
+- Klikk på ruta for å hoppe til det punktet.
+
+**Analyse**
+- Sammendrag: flytid, distanse, maks- og snittfart, maks høyde, maks avstand, mAh, laveste spenning (også per celle), maks strøm og satellitter.
+- Grafer (uPlot) for høyde, fart, gass, spenning/strøm, RSSI, GPS, attitude, gyro, setpoint, PID, motorer og RC.
+- Grafene er synkronisert med kartet: klikk i en graf for å hoppe i kartet, og avspillingen vises som en strek i grafene.
+- Hendelsesliste med klikk-for-å-hoppe.
+- Tastatur: mellomrom spiller av/pauser, piltastene hopper 1 s, og med Shift hopper de 10 s.
+
+**Eksport**
+- GPX (track med tid, høyde, fart og satellitter, pluss waypoints for events).
+- KML og KMZ med animert `gx:Track` for Google Earth.
+- GeoJSON.
+- CSV med valgfrie kolonner og rate (1–50 Hz eller full), eller alle rå felter.
+- MP4-video: følgekamera, ovenfra eller FPV, i 720p, 1080p, 1440p eller 4K og 24–60 fps, med valgfritt tidsutsnitt. Overlegg for fart, høyde, avstand og batteri, minikart og navn/tid. Hvert bilde rendres ferdig (venter på karttiles) før det kodes med WebCodecs, så videoen blir jevn uansett maskin. I Chrome og Edge skrives fila rett til disk, så også lange 4K-videoer går.
+
+## Enheter og tolkning
+
+| Data | Betaflight (≥ 4.0) | INAV |
+|---|---|---|
+| GPS-koordinater | 1e-7 grader | 1e-7 grader |
+| GPS-høyde | desimeter | meter |
+| GPS-fart | cm/s | cm/s |
+| Kurs | 0,1° | 0,1° |
+| Spenning / strøm | 0,01 V / 0,01 A | 0,01 V / 0,01 A |
+| Attitude | estimeres fra gyro + akselerometer, yaw rettes mot GPS-kurs (eller fra `imuQuaternion` hvis logget) | logget `attitude[]` |
+
+Enhetene er verifisert mot testloggene. GPS-høyden stemmer med baroen (korrelasjon > 0,95), og pitch-, roll- og yaw-fortegn stemmer med stigning og svinger målt med GPS.
+
+**GPS og hovedlogg:** GPS-frames (lav rate) og hovedframes (høy rate) ligger på samme klokke. Kart, HUD og eksport interpolerer lineært mellom dem.
+
+## Kjente begrensninger
+
+- Testet mot Betaflight 4.2–4.3 og INAV 3.0. Nyere versjoner (BF 4.5/2025.x, INAV 7–8) bør testes med egne logger. Formatet er det samme, men feltlistene endres.
+- Betaflight eldre enn 4.0: spenning og strøm kan ha andre enheter (du får en advarsel).
+- «GPS, rå (moh.)» bruker havnivåhøyde, mens Cesium bruker ellipsoidehøyde. Forskjellen (geoiden) er ca. 40 m i Norge. Bruk «Mot terreng» eller juster manuelt.
+- CSV-import er laget etter dokumentert format og ikke testet mot alle versjoner av Blackbox Explorer.
+- Videoeksport krever WebCodecs (Chrome, Edge, Safari 17+). ffmpeg.wasm-reserve er ikke lagt inn.
+
+## Struktur
+
+```
+src/parser/   blackbox-dekoder (stream, frames, parser, csv)
+src/model/    flytur-modell: enheter, GPS-spor, attitude, events, sammendrag
+src/map/      CesiumJS-scene, dronemodell (generert glTF), kartvisning
+src/charts/   uPlot-grafer
+src/export/   GPX/KML/KMZ/GeoJSON/CSV
+src/video/    MP4-eksport (WebCodecs + mp4-muxer)
+src/ui/       React-komponenter
+src/worker/   Web Worker for parsing
+tests/        tester mot ekte logger i ../testlogger
+```
+
+Parser, modell og eksport er rene TypeScript-moduler uten DOM-avhengigheter. Byggingen bruker relativ `base`, så appen kan pakkes som Mac-app med Tauri uten omskriving.
+
+## Lisens
+
+GPL-3.0-or-later. Dekoderen og attitude-estimeringen er portert fra Betaflight og INAV Blackbox Explorer (GPL-3.0).

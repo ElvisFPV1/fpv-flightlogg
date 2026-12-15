@@ -1,0 +1,32 @@
+{
+  "name": "fpv-flightlogg",
+  "version": "0.1.0",
+  "description": "Analyse av Betaflight/INAV blackbox-logger med 3D-flyrute",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "cesium": "^1.148.1",
+    "fflate": "^0.8.3",
+    "mp4-muxer": "^5.2.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "uplot": "^1.6.32"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vite-plugin-static-copy": "^4.1.1",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}

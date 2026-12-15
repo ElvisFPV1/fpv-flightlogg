@@ -1,0 +1,74 @@
+/** User settings persisted in localStorage (stays on this machine). */
+import { useSyncExternalStore } from 'react';
+
+export type BaseLayer = 'esri' | 'osm' | 'kartverket' | 'ion';
+export type AltitudeSource = 'gpsRel' | 'gpsMsl' | 'baro';
+export type ColorBy = 'speed' | 'altitude' | 'throttle' | 'vbat' | 'rssi' | 'none';
+export type CameraMode = 'free' | 'follow' | 'top' | 'fpv';
+
+export interface Settings {
+  ionToken: string;
+  baseLayer: BaseLayer;
+  useTerrain: boolean;
+  altitudeSource: AltitudeSource;
+  altitudeOffset: number; // m, manual correction
+  colorBy: ColorBy;
+  cameraMode: CameraMode;
+  fpvUptilt: number; // deg
+  followDistance: number; // m
+  showGroundTrack: boolean;
+  chartGroups: string[];
+}
+
+const DEFAULTS: Settings = {
+  ionToken: '',
+  baseLayer: 'esri',
+  useTerrain: true,
+  altitudeSource: 'gpsRel',
+  altitudeOffset: 0,
+  colorBy: 'speed',
+  cameraMode: 'free',
+  fpvUptilt: 25,
+  followDistance: 40,
+  showGroundTrack: true,
+  chartGroups: ['altitude', 'speed', 'throttle', 'battery'],
+};
+
+const KEY = 'fpv-flightlogg-settings';
+
+function load(): Settings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return { ...DEFAULTS, ...JSON.parse(raw) };
+  } catch {
+    /* ignore */
+  }
+  return { ...DEFAULTS };
+}
+
+let current = load();
+const listeners = new Set<() => void>();
+
+export function getSettings() {
+  return current;
+}
+
+export function updateSettings(patch: Partial<Settings>) {
+  current = { ...current, ...patch };
+  try {
+    localStorage.setItem(KEY, JSON.stringify(current));
+  } catch {
+    /* ignore */
+  }
+  listeners.forEach((l) => l());
+}
+
+export function useSettings(): Settings {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => current,
+  );
+}
