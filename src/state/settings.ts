@@ -5,11 +5,14 @@ export type BaseLayer = 'esri' | 'osm' | 'kartverket' | 'ion';
 export type AltitudeSource = 'gpsRel' | 'gpsMsl' | 'baro';
 export type ColorBy = 'speed' | 'altitude' | 'throttle' | 'vbat' | 'rssi' | 'none';
 export type CameraMode = 'free' | 'follow' | 'top' | 'fpv';
+export type Buildings = 'off' | 'osm' | 'google';
 
 export interface Settings {
   ionToken: string;
   baseLayer: BaseLayer;
   useTerrain: boolean;
+  showLabels: boolean; // place/road names on top of aerial imagery
+  buildings: Buildings;
   altitudeSource: AltitudeSource;
   altitudeOffset: number; // m, manual correction
   colorBy: ColorBy;
@@ -24,6 +27,8 @@ const DEFAULTS: Settings = {
   ionToken: '',
   baseLayer: 'esri',
   useTerrain: true,
+  showLabels: false,
+  buildings: 'off',
   altitudeSource: 'gpsRel',
   altitudeOffset: 0,
   colorBy: 'speed',

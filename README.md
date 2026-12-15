@@ -21,7 +21,7 @@ npm run build      # produksjonsbygg i dist/ (statiske filer)
 npm run preview    # server dist/ lokalt
 ```
 
-**3D-terreng:** Lag et gratis token på <https://ion.cesium.com> og lim det inn under **Innstillinger**. Uten token vises ruta over en flat jordklode, med flyfoto fra Esri, topokart fra Kartverket eller OpenStreetMap.
+**3D-terreng og 3D-bygg:** Lag et gratis token på <https://ion.cesium.com> og lim det inn under **Innstillinger**. Uten token vises ruta over en flat jordklode, med flyfoto fra Esri, topokart fra Kartverket eller OpenStreetMap. Med token kan du også slå på Bing-flyfoto, terreng og 3D-bygg (enkle bygg fra OpenStreetMap, eller fotorealistisk 3D fra Google der det finnes).
 
 ## Funksjoner
 
@@ -39,6 +39,9 @@ npm run preview    # server dist/ lokalt
 - Hjem, arm/disarm, failsafe og GPS-rescue/RTH er markert på ruta.
 - Høyden kan hentes fra GPS over hjem, barometer eller rå GPS-høyde (moh.). Du kan justere den manuelt, eller trykke «Mot terreng».
 - Klikk på ruta for å hoppe til det punktet.
+- Kartknapper nede til høyre: zoom inn/ut, roter og vipp vinkelen, og kompass (nord opp). Hold inne en knapp for å fortsette. Fungerer også i Følg og Ovenfra, også under avspilling, og du kan dra og bruke musehjulet der.
+- Lagvelger oppe til høyre: bakgrunnskart, stedsnavn og veier oppå flyfoto, 3D-terreng og 3D-bygg.
+- Posisjonen vises i klartekst (desimalgrader) med knapper for å kopiere punktet eller hele sporet (CSV med latitude, longitude, altitude_m, time_s).
 
 **Analyse**
 - Sammendrag: flytid, distanse, maks- og snittfart, maks høyde, maks avstand, mAh, laveste spenning (også per celle), maks strøm og satellitter.

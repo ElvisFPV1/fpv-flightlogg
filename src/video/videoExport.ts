@@ -7,7 +7,7 @@ import * as Cesium from 'cesium';
 import { ArrayBufferTarget, FileSystemWritableFileStreamTarget, Muxer } from 'mp4-muxer';
 import type { Flight } from '../model/flight';
 import type { Settings } from '../state/settings';
-import { FlightScene, configureIon, createImagery, createTerrain } from '../map/scene';
+import { FlightScene, addBuildings, applyImagery, configureIon, createTerrain } from '../map/scene';
 import type { FlightSample } from '../model/sample';
 import { fmtDist, fmtTime } from '../ui/format';
 
@@ -125,7 +125,8 @@ export async function exportVideo(
     terrainProvider: await createTerrain(settings),
   });
   viewer.resolutionScale = 1;
-  viewer.imageryLayers.addImageryProvider(await createImagery(settings.baseLayer, settings.ionToken));
+  await applyImagery(viewer, settings);
+  const buildings = await addBuildings(viewer, settings).catch(() => null);
   viewer.scene.globe.depthTestAgainstTerrain = !(viewer.terrainProvider instanceof Cesium.EllipsoidTerrainProvider);
   viewer.scene.globe.tileCacheSize = 1000;
   (viewer as unknown as { _cesiumWidget: { _creditContainer: HTMLElement } })._cesiumWidget._creditContainer.style.display = 'none';
@@ -139,14 +140,16 @@ export async function exportVideo(
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
-  const credit = settings.baseLayer === 'osm' ? '© OpenStreetMap' : settings.baseLayer === 'kartverket' ? '© Kartverket' : settings.baseLayer === 'ion' ? 'Cesium ion / Bing' : 'Esri, Maxar, Earthstar Geographics';
+  const baseCredit = settings.baseLayer === 'osm' ? '© OpenStreetMap' : settings.baseLayer === 'kartverket' ? '© Kartverket' : settings.baseLayer === 'ion' ? 'Cesium ion / Bing' : 'Esri, Maxar, Earthstar Geographics';
+  const credit =
+    buildings && settings.buildings === 'google' ? 'Google' : buildings && settings.buildings === 'osm' ? `${baseCredit} · bygg © OpenStreetMap` : baseCredit;
   const minimap = opts.overlays.minimap ? prepareMinimap(flight) : null;
 
   const renderUntilLoaded = async (maxMs: number) => {
     const t0 = performance.now();
     viewer.resize();
     viewer.render();
-    while (!viewer.scene.globe.tilesLoaded && performance.now() - t0 < maxMs) {
+    while (!((viewer.scene.globe.show ? viewer.scene.globe.tilesLoaded : true) && (buildings ? buildings.tilesLoaded : true)) && performance.now() - t0 < maxMs) {
       if (signal.aborted) return;
       await sleep(16);
       viewer.render();

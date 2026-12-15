@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { Flight } from '../model/flight';
-import { FlightScene, configureIon, createImagery, createTerrain } from './scene';
+import { FlightScene, addBuildings, applyImagery, configureIon, createTerrain } from './scene';
 import { playback } from '../state/playback';
 import { getSettings, updateSettings, useSettings } from '../state/settings';
 import { HudOverlay } from '../ui/HudOverlay';
 import { MapToolbar } from './MapToolbar';
+import { LayerPicker, MapControls } from './MapControls';
+import { CoordBox } from '../ui/CoordBox';
 
 export function MapView({ flight }: { flight: Flight }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -16,8 +18,9 @@ export function MapView({ flight }: { flight: Flight }) {
   const [ready, setReady] = useState(false);
   const [legend, setLegend] = useState<FlightScene['colorRange']>(null);
   const [error, setError] = useState<string | null>(null);
-  const layerKey = `${settings.baseLayer}|${settings.ionToken}`;
-  const terrainKey = `${settings.useTerrain}|${settings.ionToken}`;
+  const layerKey = `${settings.baseLayer}|${settings.showLabels}|${settings.ionToken}`;
+  const terrainKey = `${settings.useTerrain}|${settings.buildings !== 'off'}|${settings.ionToken}`;
+  const buildingsKey = `${settings.buildings}|${settings.ionToken}`;
 
   // Create viewer once
   useEffect(() => {
@@ -63,17 +66,35 @@ export function MapView({ flight }: { flight: Flight }) {
     if (!viewer || !ready) return;
     let cancelled = false;
     configureIon(settings.ionToken);
-    createImagery(settings.baseLayer, settings.ionToken)
-      .then((provider) => {
-        if (cancelled || viewer.isDestroyed()) return;
-        viewer.imageryLayers.removeAll();
-        viewer.imageryLayers.addImageryProvider(provider);
-      })
-      .catch((e) => setError(`Kartlag kunne ikke lastes: ${e?.message ?? e}`));
+    applyImagery(viewer, settings).catch((e) => {
+      if (!cancelled) setError(`Kartlag kunne ikke lastes: ${e?.message ?? e}`);
+    });
     return () => {
       cancelled = true;
     };
   }, [ready, layerKey]);
+
+  // 3D buildings
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !ready) return;
+    let tileset: Cesium.Cesium3DTileset | null = null;
+    let cancelled = false;
+    configureIon(settings.ionToken);
+    addBuildings(viewer, settings)
+      .then((ts) => {
+        if (cancelled && ts && !viewer.isDestroyed()) viewer.scene.primitives.remove(ts);
+        else tileset = ts;
+      })
+      .catch((e) => {
+        if (!cancelled) setError(`3D-bygg kunne ikke lastes: ${e?.message ?? e}`);
+      });
+    return () => {
+      cancelled = true;
+      if (tileset && !viewer.isDestroyed()) viewer.scene.primitives.remove(tileset);
+      if (!viewer.isDestroyed()) viewer.scene.globe.show = true;
+    };
+  }, [ready, buildingsKey]);
 
   // Terrain + scene (rebuild when flight or terrain changes)
   useEffect(() => {
@@ -117,7 +138,15 @@ export function MapView({ flight }: { flight: Flight }) {
     if (!scene) return;
     scene.settings = settings;
     scene.setCameraMode(settings.cameraMode);
-  }, [settings.cameraMode, settings.followDistance, settings.fpvUptilt]);
+  }, [settings.cameraMode, settings.fpvUptilt]);
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    scene.settings = settings;
+    scene.resetView();
+    scene.update(playback.t);
+  }, [settings.followDistance]);
 
   // Playback
   useEffect(() => playback.subscribe((t) => sceneRef.current?.update(t)), []);
@@ -133,8 +162,13 @@ export function MapView({ flight }: { flight: Flight }) {
         }}
         onAlignTerrain={() => alignToTerrain(sceneRef.current)}
       />
+      <LayerPicker />
+      <MapControls viewer={ready ? viewerRef.current : null} scene={() => sceneRef.current} />
       {legend && <Legend range={legend} />}
-      <HudOverlay flight={flight} />
+      <div className="hud-stack">
+        <CoordBox flight={flight} />
+        <HudOverlay flight={flight} />
+      </div>
       {error && (
         <div className="map-error" onClick={() => setError(null)}>
           {error}

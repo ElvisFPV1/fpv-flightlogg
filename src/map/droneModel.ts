@@ -1,63 +1,198 @@
 /**
- * Generates a small glTF 2.0 model (as a data URI) of a quadcopter or a plane,
- * built from boxes. glTF axes: +Y up, +Z forward (nose), so Cesium maps the nose to +X.
+ * Generates small glTF 2.0 models (as data URIs) of an FPV quad and a plane, built in code
+ * from boxes and cylinders (no external model files, no licence questions).
+ * glTF axes: +Y up, +Z forward (nose), +X to the left. Cesium maps the nose to +X.
  */
 
-interface Box {
-  c: [number, number, number]; // centre (x right/left, y up, z forward)
-  s: [number, number, number]; // size
-  color: [number, number, number, number];
+type RGBA = [number, number, number, number];
+type V3 = [number, number, number];
+
+interface Mesh {
+  pos: number[];
+  nor: number[];
+  idx: number[];
+  color: RGBA;
 }
 
-const BODY: [number, number, number, number] = [0.12, 0.12, 0.14, 1];
-const ARM: [number, number, number, number] = [0.2, 0.2, 0.22, 1];
-const PROP_FRONT: [number, number, number, number] = [1.0, 0.35, 0.1, 0.85];
-const PROP_REAR: [number, number, number, number] = [0.85, 0.85, 0.9, 0.85];
-const ACCENT: [number, number, number, number] = [1.0, 0.25, 0.05, 1];
-const WING: [number, number, number, number] = [0.92, 0.92, 0.95, 1];
+const CARBON: RGBA = [0.06, 0.06, 0.07, 1];
+const CARBON_EDGE: RGBA = [0.16, 0.16, 0.18, 1];
+const ALU_RED: RGBA = [0.75, 0.08, 0.08, 1];
+const MOTOR_BELL: RGBA = [0.55, 0.56, 0.6, 1];
+const MOTOR_DARK: RGBA = [0.1, 0.1, 0.11, 1];
+const TPU_ORANGE: RGBA = [1.0, 0.42, 0.08, 1];
+const LENS: RGBA = [0.02, 0.03, 0.06, 1];
+const PCB: RGBA = [0.05, 0.2, 0.12, 1];
+const LIPO: RGBA = [0.13, 0.14, 0.16, 1];
+const LIPO_LABEL: RGBA = [0.75, 0.76, 0.8, 1];
+const STRAP: RGBA = [0.6, 0.05, 0.05, 1];
+const PROP_FRONT: RGBA = [1.0, 0.38, 0.06, 1];
+const PROP_REAR: RGBA = [0.15, 0.55, 0.95, 1];
+const BLUR_FRONT: RGBA = [1.0, 0.45, 0.1, 0.12];
+const BLUR_REAR: RGBA = [0.3, 0.65, 1.0, 0.12];
+const ACCENT: RGBA = [1.0, 0.25, 0.05, 1];
+const WING: RGBA = [0.92, 0.92, 0.95, 1];
 
-function quadBoxes(): Box[] {
-  const boxes: Box[] = [
-    { c: [0, 0, 0], s: [0.35, 0.12, 0.6], color: BODY },
-    { c: [0, 0.11, 0.18], s: [0.18, 0.12, 0.14], color: ACCENT }, // camera / nose
+const rotY = (v: V3, a: number): V3 => {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+};
+const rotZ = (v: V3, a: number): V3 => {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+};
+const rotX = (v: V3, a: number): V3 => {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+};
+
+/** Box centred at c with size s; rotated `rz` (twist), then `rx`, then `ry` about its centre */
+function box(c: V3, s: V3, color: RGBA, ry = 0, rx = 0, rz = 0): Mesh {
+  const m: Mesh = { pos: [], nor: [], idx: [], color };
+  const faces: { n: V3; corners: V3[] }[] = [
+    { n: [1, 0, 0], corners: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
+    { n: [-1, 0, 0], corners: [[-1, -1, 1], [-1, 1, 1], [-1, 1, -1], [-1, -1, -1]] },
+    { n: [0, 1, 0], corners: [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]] },
+    { n: [0, -1, 0], corners: [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]] },
+    { n: [0, 0, 1], corners: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
+    { n: [0, 0, -1], corners: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] },
   ];
-  const d = 0.42;
-  for (const [x, z] of [
-    [d, d],
-    [-d, d],
-    [d, -d],
-    [-d, -d],
-  ]) {
-    const len = Math.hypot(x, z);
-    // arm as a thin box along the diagonal, approximated with two boxes
-    boxes.push({ c: [x / 2, 0, z / 2], s: [Math.abs(x) + 0.08, 0.05, 0.08], color: ARM });
-    boxes.push({ c: [x / 2, 0, z / 2], s: [0.08, 0.05, Math.abs(z) + 0.08], color: ARM });
-    boxes.push({ c: [x, 0.06, z], s: [0.12, 0.1, 0.12], color: ARM }); // motor
-    boxes.push({ c: [x, 0.12, z], s: [0.55, 0.015, 0.55], color: z > 0 ? PROP_FRONT : PROP_REAR }); // prop disc
-    void len;
+  for (const f of faces) {
+    const base = m.pos.length / 3;
+    for (const k of f.corners) {
+      let p: V3 = [(k[0] * s[0]) / 2, (k[1] * s[1]) / 2, (k[2] * s[2]) / 2];
+      p = rotY(rotX(rotZ(p, rz), rx), ry);
+      m.pos.push(c[0] + p[0], c[1] + p[1], c[2] + p[2]);
+      m.nor.push(...rotY(rotX(rotZ(f.n, rz), rx), ry));
+    }
+    m.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
-  return boxes;
+  return m;
 }
 
-function planeBoxes(): Box[] {
+/** Cylinder centred at c, radius r, length h, along Y (default) or Z, optionally tilted around X */
+function cyl(c: V3, r: number, h: number, color: RGBA, axis: 'y' | 'z' = 'y', seg = 24, rx = 0): Mesh {
+  const m: Mesh = { pos: [], nor: [], idx: [], color };
+  const orient = (v: V3): V3 => rotX(axis === 'z' ? [v[0], -v[2], v[1]] : v, rx);
+  const put = (p: V3, n: V3) => {
+    const q = orient(p);
+    m.pos.push(c[0] + q[0], c[1] + q[1], c[2] + q[2]);
+    m.nor.push(...orient(n));
+  };
+  // side
+  for (let i = 0; i <= seg; i++) {
+    const a = (i / seg) * Math.PI * 2;
+    const x = Math.cos(a);
+    const z = Math.sin(a);
+    put([x * r, -h / 2, z * r], [x, 0, z]);
+    put([x * r, h / 2, z * r], [x, 0, z]);
+  }
+  for (let i = 0; i < seg; i++) {
+    const k = i * 2;
+    m.idx.push(k, k + 1, k + 3, k, k + 3, k + 2);
+  }
+  // caps
+  for (const sgn of [1, -1]) {
+    const centre = m.pos.length / 3;
+    put([0, (sgn * h) / 2, 0], [0, sgn, 0]);
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      put([Math.cos(a) * r, (sgn * h) / 2, Math.sin(a) * r], [0, sgn, 0]);
+    }
+    for (let i = 0; i < seg; i++) m.idx.push(centre, centre + 1 + i + (sgn > 0 ? 1 : 0), centre + 1 + i + (sgn > 0 ? 0 : 1));
+  }
+  return m;
+}
+
+/** A tapered, slightly pitched propeller blade from the hub outwards at angle a */
+function blade(hub: V3, a: number, len: number, color: RGBA): Mesh[] {
+  const at = (d: number): V3 => [hub[0] + Math.cos(a) * d, hub[1], hub[2] + Math.sin(a) * d];
+  const ry = Math.PI / 2 - a; // box long axis (Z) along the blade
+  const inner = len * 0.55;
+  const outer = len - inner;
   return [
-    { c: [0, 0, 0], s: [0.22, 0.22, 1.6], color: WING }, // fuselage
-    { c: [0, 0.02, 0.15], s: [2.4, 0.05, 0.45], color: WING }, // wing
-    { c: [1.15, 0.03, 0.15], s: [0.12, 0.06, 0.45], color: ACCENT }, // wingtip (left, +X)
-    { c: [-1.15, 0.03, 0.15], s: [0.12, 0.06, 0.45], color: [0.1, 0.8, 0.2, 1] }, // wingtip (right)
-    { c: [0, 0.03, -0.72], s: [0.8, 0.04, 0.25], color: WING }, // stabiliser
-    { c: [0, 0.2, -0.72], s: [0.04, 0.35, 0.25], color: ACCENT }, // fin
-    { c: [0, 0, 0.85], s: [0.12, 0.12, 0.12], color: ACCENT }, // nose
+    box(at(0.01 + inner / 2), [0.036, 0.004, inner], color, ry, 0, 0.22),
+    box(at(0.01 + inner + outer / 2 - 0.002), [0.024, 0.0035, outer], color, ry, 0, 0.14),
   ];
 }
 
-function buildGltf(boxes: Box[]): string {
-  // Group boxes by colour -> one primitive per colour
-  const groups = new Map<string, Box[]>();
-  for (const b of boxes) {
-    const key = b.color.join(',');
+function quadMeshes(): Mesh[] {
+  const m: Mesh[] = [];
+  const armR = 0.3; // centre to motor
+  const motors: V3[] = [45, 135, 225, 315].map((deg) => {
+    const a = (deg * Math.PI) / 180;
+    return [Math.sin(a) * armR, 0, Math.cos(a) * armR];
+  });
+
+  // Bottom plate + arms (true X)
+  m.push(box([0, 0, 0], [0.13, 0.014, 0.3], CARBON));
+  for (const [x, , z] of motors) {
+    const a = Math.atan2(x, z);
+    m.push(box([x / 2, 0, z / 2], [0.055, 0.014, armR + 0.03], CARBON, a));
+    m.push(box([x / 2, 0.0075, z / 2], [0.058, 0.001, armR + 0.02], CARBON_EDGE, a));
+  }
+  // Top plate
+  m.push(box([0, 0.085, -0.01], [0.11, 0.01, 0.26], CARBON));
+  // Standoffs
+  for (const [x, z] of [[0.045, 0.1], [-0.045, 0.1], [0.045, -0.11], [-0.045, -0.11]]) m.push(cyl([x, 0.043, z], 0.007, 0.075, ALU_RED, 'y', 10));
+  // FC / ESC stack
+  m.push(box([0, 0.025, -0.02], [0.075, 0.008, 0.075], PCB));
+  m.push(box([0, 0.042, -0.02], [0.075, 0.008, 0.075], PCB));
+  // FPV camera, tilted up, in TPU side plates
+  m.push(box([0, 0.045, 0.125], [0.05, 0.05, 0.045], MOTOR_DARK, 0, -0.35));
+  m.push(cyl([0, 0.052, 0.155], 0.018, 0.03, LENS, 'z', 20, -0.35));
+  m.push(cyl([0, 0.052, 0.147], 0.021, 0.012, TPU_ORANGE, 'z', 20, -0.35));
+  for (const x of [0.033, -0.033]) m.push(box([x, 0.045, 0.125], [0.008, 0.07, 0.06], TPU_ORANGE));
+  // Battery strapped on top, with label and strap
+  m.push(box([0, 0.128, -0.015], [0.085, 0.07, 0.2], LIPO));
+  m.push(box([0, 0.1645, -0.015], [0.07, 0.002, 0.12], LIPO_LABEL));
+  m.push(box([0, 0.128, -0.015], [0.09, 0.075, 0.025], STRAP));
+  // Rear antenna (TPU mount + whip)
+  m.push(box([0, 0.1, -0.15], [0.03, 0.03, 0.02], TPU_ORANGE));
+  m.push(cyl([0, 0.15, -0.165], 0.005, 0.08, MOTOR_DARK, 'y', 8, -0.5));
+  m.push(cyl([0, 0.19, -0.19], 0.009, 0.025, MOTOR_DARK, 'y', 10, -0.5));
+
+  // Motors and props
+  const propR = 0.17;
+  motors.forEach(([x, , z], i) => {
+    const front = z > 0;
+    m.push(cyl([x, 0.012, z], 0.034, 0.012, MOTOR_DARK)); // base
+    m.push(cyl([x, 0.036, z], 0.037, 0.038, MOTOR_BELL)); // bell
+    m.push(cyl([x, 0.057, z], 0.03, 0.006, i % 2 ? ALU_RED : MOTOR_DARK)); // cap
+    m.push(cyl([x, 0.068, z], 0.006, 0.02, MOTOR_DARK, 'y', 8)); // shaft + nut
+    const hub: V3 = [x, 0.07, z];
+    m.push(cyl(hub, 0.016, 0.012, front ? PROP_FRONT : PROP_REAR, 'y', 16));
+    const a0 = 0.6 + i * 1.3; // different stop angle per prop so they don't look stamped
+    const col = front ? PROP_FRONT : PROP_REAR;
+    m.push(...blade(hub, a0, propR - 0.012, col), ...blade(hub, a0 + Math.PI, propR - 0.012, col));
+    // faint disc so the props read as spinning
+    m.push(cyl([x, 0.07, z], propR, 0.002, front ? BLUR_FRONT : BLUR_REAR, 'y', 40));
+  });
+  return m;
+}
+
+function planeMeshes(): Mesh[] {
+  return [
+    box([0, 0, 0], [0.22, 0.22, 1.6], WING), // fuselage
+    box([0, 0.02, 0.15], [2.4, 0.05, 0.45], WING), // wing
+    box([1.15, 0.03, 0.15], [0.12, 0.06, 0.45], ACCENT), // wingtip (left, +X)
+    box([-1.15, 0.03, 0.15], [0.12, 0.06, 0.45], [0.1, 0.8, 0.2, 1]), // wingtip (right)
+    box([0, 0.03, -0.72], [0.8, 0.04, 0.25], WING), // stabiliser
+    box([0, 0.2, -0.72], [0.04, 0.35, 0.25], ACCENT), // fin
+    cyl([0, 0, 0.82], 0.07, 0.1, ACCENT, 'z'), // nose / spinner
+    box([0, 0, 0.88], [0.5, 0.02, 0.04], [0.15, 0.15, 0.16, 1]), // propeller
+  ];
+}
+
+function buildGltf(meshes: Mesh[]): string {
+  // Merge meshes by colour -> one primitive per colour
+  const groups = new Map<string, Mesh[]>();
+  for (const mesh of meshes) {
+    const key = mesh.color.join(',');
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(b);
+    groups.get(key)!.push(mesh);
   }
   const chunks: ArrayBuffer[] = [];
   let offset = 0;
@@ -73,27 +208,15 @@ function buildGltf(boxes: Box[]): string {
     offset += data.byteLength + pad;
     return bufferViews.length - 1;
   };
-  const faces: { n: [number, number, number]; corners: [number, number, number][] }[] = [
-    { n: [1, 0, 0], corners: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
-    { n: [-1, 0, 0], corners: [[-1, -1, 1], [-1, 1, 1], [-1, 1, -1], [-1, -1, -1]] },
-    { n: [0, 1, 0], corners: [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]] },
-    { n: [0, -1, 0], corners: [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]] },
-    { n: [0, 0, 1], corners: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
-    { n: [0, 0, -1], corners: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] },
-  ];
   for (const [key, list] of groups) {
     const pos: number[] = [];
     const nor: number[] = [];
     const idx: number[] = [];
-    for (const b of list) {
-      for (const f of faces) {
-        const base = pos.length / 3;
-        for (const c of f.corners) {
-          pos.push(b.c[0] + (c[0] * b.s[0]) / 2, b.c[1] + (c[1] * b.s[1]) / 2, b.c[2] + (c[2] * b.s[2]) / 2);
-          nor.push(...f.n);
-        }
-        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-      }
+    for (const mesh of list) {
+      const base = pos.length / 3;
+      pos.push(...mesh.pos);
+      nor.push(...mesh.nor);
+      for (const k of mesh.idx) idx.push(base + k);
     }
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
@@ -113,8 +236,9 @@ function buildGltf(boxes: Box[]): string {
     accessors.push({ bufferView: iv, componentType: 5123, count: idx.length, type: 'SCALAR' });
     const ia = accessors.length - 1;
     const color = key.split(',').map(Number);
+    const isMetal = key === MOTOR_BELL.join(',') || key === ALU_RED.join(',');
     materials.push({
-      pbrMetallicRoughness: { baseColorFactor: color, metallicFactor: 0.1, roughnessFactor: 0.7 },
+      pbrMetallicRoughness: { baseColorFactor: color, metallicFactor: isMetal ? 0.6 : 0.1, roughnessFactor: 0.6 },
       ...(color[3] < 1 ? { alphaMode: 'BLEND' } : {}),
       doubleSided: true,
     });
@@ -146,6 +270,6 @@ let quadUri: string | null = null;
 let planeUri: string | null = null;
 
 export function droneModelUri(kind: 'quad' | 'plane'): string {
-  if (kind === 'plane') return (planeUri ??= buildGltf(planeBoxes()));
-  return (quadUri ??= buildGltf(quadBoxes()));
+  if (kind === 'plane') return (planeUri ??= buildGltf(planeMeshes()));
+  return (quadUri ??= buildGltf(quadMeshes()));
 }

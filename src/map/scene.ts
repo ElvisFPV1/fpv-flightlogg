@@ -27,7 +27,7 @@ export async function createImagery(layer: BaseLayer, ionToken: string): Promise
       if (ionToken) return Cesium.createWorldImageryAsync();
       break;
     case 'osm':
-      return new Cesium.OpenStreetMapImageryProvider({ url: 'https://tile.openstreetmap.org/' });
+      return new Cesium.OpenStreetMapImageryProvider({ url: 'https://tile.openstreetmap.org/', maximumLevel: 19 });
     case 'kartverket':
       return new Cesium.UrlTemplateImageryProvider({
         url: 'https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png',
@@ -35,15 +35,48 @@ export async function createImagery(layer: BaseLayer, ionToken: string): Promise
         maximumLevel: 18,
       });
   }
-  return new Cesium.UrlTemplateImageryProvider({
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    credit: new Cesium.Credit('Flyfoto: Esri, Maxar, Earthstar Geographics, GIS User Community'),
-    maximumLevel: 19,
-  });
+  // Esri via the MapServer API: Cesium then discards Esri's "Map data not yet available"
+  // placeholder tiles and keeps showing the sharpest real tile, so the map no longer
+  // disappears when zooming in close.
+  try {
+    return await Cesium.ArcGisMapServerImageryProvider.fromUrl(ESRI_IMAGERY, {
+      credit: new Cesium.Credit('Flyfoto: Esri, Maxar, Earthstar Geographics, GIS User Community'),
+    });
+  } catch (e) {
+    console.warn('Esri MapServer utilgjengelig, bruker flisadresse direkte', e);
+    return new Cesium.UrlTemplateImageryProvider({
+      url: `${ESRI_IMAGERY}/tile/{z}/{y}/{x}`,
+      credit: new Cesium.Credit('Flyfoto: Esri, Maxar, Earthstar Geographics, GIS User Community'),
+      maximumLevel: 19,
+    });
+  }
+}
+
+const ESRI_IMAGERY = 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
+
+/** Transparent overlays with roads, place names and boundaries (for aerial imagery). */
+export function createLabelOverlays(): Cesium.ImageryProvider[] {
+  const ref = (name: string) =>
+    new Cesium.UrlTemplateImageryProvider({
+      url: `https://services.arcgisonline.com/ArcGIS/rest/services/Reference/${name}/MapServer/tile/{z}/{y}/{x}`,
+      credit: new Cesium.Credit('Navn og veier: Esri'),
+      maximumLevel: 19,
+    });
+  return [ref('World_Transportation'), ref('World_Boundaries_and_Places')];
+}
+
+/** Base imagery plus optional label overlays, replacing whatever the viewer shows. */
+export async function applyImagery(viewer: Cesium.Viewer, settings: Settings) {
+  const base = await createImagery(settings.baseLayer, settings.ionToken);
+  if (viewer.isDestroyed()) return;
+  viewer.imageryLayers.removeAll();
+  viewer.imageryLayers.addImageryProvider(base);
+  if (settings.showLabels) for (const p of createLabelOverlays()) viewer.imageryLayers.addImageryProvider(p);
 }
 
 export async function createTerrain(settings: Settings): Promise<Cesium.TerrainProvider> {
-  if (settings.useTerrain && settings.ionToken) {
+  // 3D buildings sit on real ground heights, so they always need the world terrain.
+  if ((settings.useTerrain || settings.buildings !== 'off') && settings.ionToken) {
     try {
       return await Cesium.createWorldTerrainAsync();
     } catch (e) {
@@ -51,6 +84,21 @@ export async function createTerrain(settings: Settings): Promise<Cesium.TerrainP
     }
   }
   return new Cesium.EllipsoidTerrainProvider();
+}
+
+/** Add 3D buildings (Cesium OSM Buildings or Google Photorealistic 3D Tiles). */
+export async function addBuildings(viewer: Cesium.Viewer, settings: Settings): Promise<Cesium.Cesium3DTileset | null> {
+  viewer.scene.globe.show = true;
+  if (settings.buildings === 'off' || !settings.ionToken) return null;
+  const tileset =
+    settings.buildings === 'google'
+      ? await Cesium.createGooglePhotorealistic3DTileset()
+      : await Cesium.createOsmBuildingsAsync();
+  if (viewer.isDestroyed()) return null;
+  viewer.scene.primitives.add(tileset);
+  // Google's mesh carries its own ground and imagery; the globe would only poke through.
+  if (settings.buildings === 'google') viewer.scene.globe.show = false;
+  return tileset;
 }
 
 export function configureIon(token: string) {
@@ -70,6 +118,10 @@ export class FlightScene {
   colorRange: { min: number; max: number; unit: string; label: string } | null = null;
   private lastSample: FlightSample | null = null;
   private cameraMode: CameraMode = 'free';
+  /** Follow/top view the user can change (mouse or buttons) while it tracks the drone */
+  private view = { headingOffset: 0, pitch: -15, range: 40 };
+  /** What applyCamera last set, to detect mouse changes between frames */
+  private applied: { heading: number; pitch: number; range: number } | null = null;
 
   constructor(viewer: Cesium.Viewer, flight: Flight, settings: Settings) {
     this.viewer = viewer;
@@ -265,21 +317,60 @@ export class FlightScene {
     } else {
       ctrl.enableInputs = mode !== 'fpv';
     }
+    if (mode !== prev || !this.applied) this.resetView();
     if (this.lastSample) this.update(this.lastSample.t);
+  }
+
+  get mode() {
+    return this.cameraMode;
+  }
+
+  /** Default distance/angle for follow and top view */
+  resetView() {
+    const st = this.settings;
+    this.view =
+      this.cameraMode === 'top'
+        ? { headingOffset: 0, pitch: -89.9, range: Math.max(150, st.followDistance * 5) }
+        : { headingOffset: 0, pitch: -15, range: st.followDistance };
+    this.applied = null;
+  }
+
+  /** Read back mouse orbit/zoom done since the last frame (camera is in the drone's ENU frame). */
+  private syncViewFromCamera() {
+    const cam = this.viewer.camera;
+    const a = this.applied;
+    if (!a || Cesium.Matrix4.equals(cam.transform, Cesium.Matrix4.IDENTITY)) return;
+    const o = cam.position;
+    const r = Cesium.Cartesian3.magnitude(o);
+    if (!(r > 0.1)) return;
+    const pitch = -Cesium.Math.toDegrees(Math.asin(Cesium.Math.clamp(o.z / r, -1, 1)));
+    const heading = Cesium.Math.toDegrees(Math.atan2(-o.x, -o.y));
+    const dh = ((heading - a.heading + 540) % 360) - 180;
+    if (Math.abs(dh) < 0.05 && Math.abs(pitch - a.pitch) < 0.05 && Math.abs(r - a.range) < a.range * 0.002) return;
+    this.view.headingOffset += dh;
+    this.view.pitch = pitch;
+    this.view.range = r;
+  }
+
+  private followHeading(s: FlightSample) {
+    return s.speed != null && s.speed > 3 && s.course != null && this.flight.attitude.source === 'gps' ? s.course : s.heading;
   }
 
   private applyCamera(pos: Cesium.Cartesian3, s: FlightSample) {
     const cam = this.viewer.camera;
     const st = this.settings;
     switch (this.cameraMode) {
-      case 'follow': {
-        const heading = s.speed != null && s.speed > 3 && s.course != null && this.flight.attitude.source === 'gps' ? s.course : s.heading;
-        cam.lookAt(pos, new Cesium.HeadingPitchRange(Cesium.Math.toRadians(heading), Cesium.Math.toRadians(-15), st.followDistance));
+      case 'follow':
+      case 'top': {
+        this.syncViewFromCamera();
+        const base = this.cameraMode === 'follow' ? this.followHeading(s) : 0;
+        const heading = base + this.view.headingOffset;
+        const pitch = Cesium.Math.clamp(this.view.pitch, -89.9, 60);
+        const range = Cesium.Math.clamp(this.view.range, 2, 50000);
+        cam.lookAt(pos, new Cesium.HeadingPitchRange(Cesium.Math.toRadians(heading), Cesium.Math.toRadians(pitch), range));
+        this.applied = { heading, pitch, range };
         break;
       }
-      case 'top':
-        cam.lookAt(pos, new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-89.9), Math.max(150, st.followDistance * 5)));
-        break;
       case 'fpv':
         cam.lookAtTransform(Cesium.Matrix4.IDENTITY);
         cam.setView({
@@ -292,6 +383,99 @@ export class FlightScene {
         });
         break;
     }
+  }
+
+  private refresh() {
+    if (this.lastSample) this.update(this.lastSample.t);
+  }
+
+  /** Point on the ground in the middle of the screen (free camera pivot) */
+  private screenCenterPivot(): Cesium.Cartesian3 | null {
+    const scene = this.viewer.scene;
+    const c = new Cesium.Cartesian2(scene.canvas.clientWidth / 2, scene.canvas.clientHeight / 2);
+    const ray = this.viewer.camera.getPickRay(c);
+    if (ray) {
+      const hit = scene.globe.show ? scene.globe.pick(ray, scene) : undefined;
+      if (hit) return hit;
+    }
+    const p = scene.pickPositionSupported ? scene.pickPosition(c) : undefined;
+    return p ?? null;
+  }
+
+  /** factor < 1 = closer */
+  zoom(factor: number) {
+    if (this.cameraMode === 'fpv') return;
+    if (this.cameraMode !== 'free') {
+      this.syncViewFromCamera();
+      this.view.range *= factor;
+      this.refresh();
+      return;
+    }
+    const cam = this.viewer.camera;
+    const pivot = this.screenCenterPivot();
+    const dist = pivot ? Cesium.Cartesian3.distance(cam.positionWC, pivot) : cam.positionCartographic.height;
+    const amount = dist * (1 - factor);
+    if (amount > 0) cam.zoomIn(amount);
+    else cam.zoomOut(-amount);
+  }
+
+  /** Rotate around the target (deg, positive = camera moves clockwise seen from above) */
+  orbit(deg: number) {
+    if (this.cameraMode === 'fpv') return;
+    if (this.cameraMode !== 'free') {
+      this.syncViewFromCamera();
+      this.view.headingOffset += deg;
+      this.refresh();
+      return;
+    }
+    this.aroundPivot((cam) => cam.rotateLeft(Cesium.Math.toRadians(deg)));
+  }
+
+  /** Change the viewing angle (deg, positive = look more from above) */
+  tilt(deg: number) {
+    if (this.cameraMode === 'fpv') return;
+    if (this.cameraMode !== 'free') {
+      this.syncViewFromCamera();
+      this.view.pitch = Cesium.Math.clamp(this.view.pitch - deg, -89.9, 60);
+      this.refresh();
+      return;
+    }
+    this.aroundPivot((cam) => {
+      const before = cam.pitch;
+      cam.rotateUp(Cesium.Math.toRadians(-deg));
+      // keep the camera above the horizon and not past straight down
+      if (cam.pitch > Cesium.Math.toRadians(-2) || cam.pitch < Cesium.Math.toRadians(-89.9)) cam.rotateUp(cam.pitch - before);
+    });
+  }
+
+  private aroundPivot(fn: (cam: Cesium.Camera) => void) {
+    const cam = this.viewer.camera;
+    const pivot = this.screenCenterPivot();
+    if (!pivot) return;
+    cam.lookAtTransform(Cesium.Transforms.eastNorthUpToFixedFrame(pivot));
+    fn(cam);
+    cam.lookAtTransform(Cesium.Matrix4.IDENTITY);
+  }
+
+  /** Compass button: north up (free) or back to the default follow/top view */
+  resetNorth() {
+    if (this.cameraMode === 'free') {
+      const cam = this.viewer.camera;
+      const pivot = this.screenCenterPivot();
+      if (!pivot) {
+        cam.setView({ orientation: { heading: 0, pitch: cam.pitch, roll: 0 } });
+        return;
+      }
+      const range = Cesium.Cartesian3.distance(cam.positionWC, pivot);
+      cam.flyToBoundingSphere(new Cesium.BoundingSphere(pivot, 0), {
+        duration: 0.6,
+        offset: new Cesium.HeadingPitchRange(0, cam.pitch, range),
+        complete: () => cam.lookAtTransform(Cesium.Matrix4.IDENTITY),
+      });
+      return;
+    }
+    this.resetView();
+    this.refresh();
   }
 
   /** Fly the free camera to show the whole route */
