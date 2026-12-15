@@ -42,7 +42,9 @@ const DEFAULTS: Settings = {
 const KEY = 'fpv-flightlogg-settings';
 
 /** Cesium ion token baked into the published site at build time (empty in local builds). */
-export const BUILTIN_ION_TOKEN: string = (import.meta.env.VITE_CESIUM_ION_TOKEN as string | undefined)?.trim() ?? '';
+const rawBuiltin = (import.meta.env.VITE_CESIUM_ION_TOKEN as string | undefined)?.trim() ?? '';
+// Cesium ion tokens are JWTs (three base64url parts, starting with "eyJ"); ignore anything else
+export const BUILTIN_ION_TOKEN: string = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(rawBuiltin) ? rawBuiltin : '';
 
 /** The user's own token if they entered one, otherwise the built-in one. */
 export function ionTokenOf(s: Settings): string {
