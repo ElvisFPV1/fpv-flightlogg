@@ -6,6 +6,7 @@ import { BUILTIN_ION_TOKEN, ionTokenOf, updateSettings, useSettings, type BaseLa
 import { fmtDist, fmtNum, fmtTime, FW_NAMES, fmtDate } from './format';
 import { csvColumns, toCsv, toGeoJson, toGpx, toKml, toKmz, FALLBACK_START } from '../export/formats';
 import { VideoExport } from './VideoExport';
+import { WarnIcon } from './icons';
 
 export function SummaryPanel({ flight }: { flight: Flight }) {
   const s = flight.summary;
@@ -49,7 +50,9 @@ export function SummaryPanel({ flight }: { flight: Flight }) {
       {flight.warnings.length > 0 && (
         <div className="warnings">
           {flight.warnings.map((w, i) => (
-            <div key={i}>⚠ {w}</div>
+            <div key={i}>
+              <WarnIcon /> <span>{w}</span>
+            </div>
           ))}
         </div>
       )}
@@ -147,7 +150,7 @@ export function ExportPanel({ flight }: { flight: Flight }) {
         </>
       )}
       <div className="btn-row">
-        <button onClick={() => run(() => download(`${base}${raw ? '_raw' : ''}.csv`, toCsv(flight, selected, rate, raw), 'text/csv'))}>Last ned CSV</button>
+        <button className="primary" onClick={() => run(() => download(`${base}${raw ? '_raw' : ''}.csv`, toCsv(flight, selected, rate, raw), 'text/csv'))}>Last ned CSV</button>
       </div>
       {err && <div className="error small">{err}</div>}
 

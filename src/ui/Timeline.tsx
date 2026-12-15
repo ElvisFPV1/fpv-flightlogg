@@ -46,7 +46,7 @@ export function Timeline({ flight }: { flight: Flight }) {
   const markers = flight.events.filter((e) => e.kind !== 'resume');
   return (
     <div className="timeline">
-      <button className="play" onClick={() => playback.toggle()} title="Spill av / pause (mellomrom)">
+      <button className="play primary" onClick={() => playback.toggle()} title="Spill av / pause (mellomrom)">
         {playback.playing ? '❚❚' : '▶'}
       </button>
       <select value={playback.speed} onChange={(e) => playback.setSpeed(Number(e.target.value))} title="Avspillingshastighet">

@@ -126,7 +126,7 @@ export function VideoExport({ flight }: { flight: Flight }) {
         tid. Kartlag og terreng følger innstillingene for kartet.
       </p>
       {!busy ? (
-        <button onClick={run} disabled={frames === 0}>
+        <button className="primary" onClick={run} disabled={frames === 0}>
           Lag video
         </button>
       ) : (

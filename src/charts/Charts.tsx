@@ -24,6 +24,8 @@ export const GROUP_LABELS: Record<SeriesGroup, string> = {
 
 const GROUP_ORDER: SeriesGroup[] = ['altitude', 'speed', 'throttle', 'battery', 'link', 'gps', 'attitude', 'gyro', 'setpoint', 'pid', 'motors', 'rc'];
 
+const AXIS_FONT = '11px "JetBrains Mono", ui-monospace, monospace';
+const AXIS_LABEL_FONT = '500 12px Barlow, system-ui, sans-serif';
 const PALETTE = ['#ff7a1a', '#38bdf8', '#a3e635', '#f472b6', '#facc15', '#c084fc', '#2dd4bf', '#f87171', '#94a3b8', '#fb923c', '#60a5fa', '#4ade80'];
 
 const MAX_POINTS = 6000;
@@ -137,8 +139,8 @@ function Chart({ flight, group }: { flight: Flight; group: SeriesGroup }) {
       scales: { x: { time: false } },
       legend: { live: true },
       axes: [
-        { stroke: '#9aa4b2', grid: { stroke: '#2a2f3a' }, values: (_u, v) => v.map((x) => fmtAxisTime(x)) },
-        { stroke: '#9aa4b2', grid: { stroke: '#2a2f3a' }, label: units.filter(Boolean).join(' / '), size: 56 },
+        { stroke: '#a3adba', font: AXIS_FONT, grid: { stroke: '#262b33' }, ticks: { stroke: '#262b33' }, values: (_u, v) => v.map((x) => fmtAxisTime(x)) },
+        { stroke: '#a3adba', font: AXIS_FONT, labelFont: AXIS_LABEL_FONT, grid: { stroke: '#262b33' }, ticks: { stroke: '#262b33' }, label: units.filter(Boolean).join(' / '), size: 56 },
       ],
       series: [
         { label: 'Tid', value: (_u, v) => (v == null ? '–' : fmtAxisTime(v)) },

@@ -7,6 +7,8 @@ import { EventsPanel, ExportPanel, SettingsPanel, SummaryPanel } from './ui/Pane
 import { HudOverlay } from './ui/HudOverlay';
 import { fmtBytes, fmtDate, FW_NAMES } from './ui/format';
 import type { Flight } from './model/flight';
+import { CloseIcon } from './ui/icons';
+import exampleRoute from './assets/eksempel-flyrute.jpg';
 
 type Tab = 'summary' | 'events' | 'export' | 'settings';
 
@@ -50,7 +52,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <span className="logo">◢</span> FPV Flightlogg
+          FPV <span>Flightlogg</span>
         </div>
         {loader.fileName && <div className="file">{loader.fileName}</div>}
         {flight && entries.length > 1 && (
@@ -74,7 +76,9 @@ export default function App() {
           </button>
         )}
         <div className="spacer" />
-        <button onClick={openPicker}>Åpne logg …</button>
+        <button className={loader.fileName ? '' : 'primary'} onClick={openPicker}>
+          Åpne logg
+        </button>
         <input
           ref={inputRef}
           type="file"
@@ -89,8 +93,11 @@ export default function App() {
       </header>
 
       {loader.error && (
-        <div className="banner error" onClick={loader.clearError}>
-          {loader.error} <span className="muted">(klikk for å lukke)</span>
+        <div className="banner error" role="alert">
+          <span className="banner-text">{loader.error}</span>
+          <button className="close" onClick={loader.clearError} aria-label="Lukk feilmeldingen" title="Lukk">
+            <CloseIcon />
+          </button>
         </div>
       )}
       {loader.busy && <div className="banner busy">{loader.busy}</div>}
@@ -140,18 +147,35 @@ export default function App() {
 
 function Landing({ onOpen }: { onOpen: () => void }) {
   return (
-    <div className="landing" onClick={onOpen}>
-      <div className="drop-card">
-        <div className="big">Dra og slipp en blackbox-logg her</div>
-        <div>.bbl · .bfl · .txt fra Betaflight eller INAV (eller CSV fra Blackbox Explorer)</div>
-        <button>Velg fil …</button>
-        <ul className="muted small">
-          <li>Alt skjer lokalt i nettleseren. Loggfila lastes aldri opp.</li>
-          <li>Flyruta vises i 3D hvis GPS var aktivert og logget.</li>
-          <li>Tips: legg inn et gratis Cesium ion-token under Innstillinger for 3D-terreng.</li>
-        </ul>
+    <main className="landing">
+      <div className="landing-text">
+        <h1>
+          Se flyturen din i 3D, rett fra <span className="nowrap">blackbox-loggen</span>
+        </h1>
+        <p className="lead">
+          Åpne en logg fra Betaflight eller INAV. Har dronen logget GPS, får du flyruta over terrenget med avspilling, grafer og eksport til GPX, KML og
+          video.
+        </p>
+        <div className="landing-actions">
+          <button className="primary" onClick={onOpen}>
+            Velg loggfil
+          </button>
+          <span className="muted">eller dra fila inn i vinduet</span>
+        </div>
+        <dl className="landing-facts">
+          <dt>Filer</dt>
+          <dd>.bbl, .bfl og .txt fra flykontrolleren, eller CSV fra Blackbox Explorer</dd>
+          <dt>Personvern</dt>
+          <dd>Loggen leses i nettleseren din og lastes aldri opp.</dd>
+          <dt>Uten GPS</dt>
+          <dd>Du får sammendrag, grafer og hendelser, men ikke kart.</dd>
+        </dl>
       </div>
-    </div>
+      <figure className="landing-shot">
+        <img src={exampleRoute} alt="Flyrute vist i 3D over flyfoto, farget fra grønt til rødt etter fart" width={1200} height={754} />
+        <figcaption>Eksempel fra en offentlig INAV-testlogg: fly øst for Berlin, farget etter fart. Kart: Google.</figcaption>
+      </figure>
+    </main>
   );
 }
 
