@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Cesium from 'cesium';
 import type { FlightScene } from './scene';
-import { updateSettings, useSettings, type BaseLayer, type Buildings } from '../state/settings';
+import { ionTokenOf, updateSettings, useSettings, type BaseLayer, type Buildings } from '../state/settings';
 
 /** Zoom / rotate / tilt buttons and a compass, bottom right of the map. */
 export function MapControls({ viewer, scene }: { viewer: Cesium.Viewer | null; scene: () => FlightScene | null }) {
@@ -110,7 +110,7 @@ export function LayerPicker() {
   const s = useSettings();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const hasToken = !!s.ionToken;
+  const hasToken = !!ionTokenOf(s);
 
   useEffect(() => {
     if (!open) return;

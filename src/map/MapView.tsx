@@ -4,7 +4,7 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { Flight } from '../model/flight';
 import { FlightScene, addBuildings, applyImagery, configureIon, createTerrain } from './scene';
 import { playback } from '../state/playback';
-import { getSettings, updateSettings, useSettings } from '../state/settings';
+import { getSettings, ionTokenOf, updateSettings, useSettings } from '../state/settings';
 import { HudOverlay } from '../ui/HudOverlay';
 import { MapToolbar } from './MapToolbar';
 import { LayerPicker, MapControls } from './MapControls';
@@ -18,14 +18,14 @@ export function MapView({ flight }: { flight: Flight }) {
   const [ready, setReady] = useState(false);
   const [legend, setLegend] = useState<FlightScene['colorRange']>(null);
   const [error, setError] = useState<string | null>(null);
-  const layerKey = `${settings.baseLayer}|${settings.showLabels}|${settings.ionToken}`;
-  const terrainKey = `${settings.useTerrain}|${settings.buildings !== 'off'}|${settings.ionToken}`;
-  const buildingsKey = `${settings.buildings}|${settings.ionToken}`;
+  const layerKey = `${settings.baseLayer}|${settings.showLabels}|${ionTokenOf(settings)}`;
+  const terrainKey = `${settings.useTerrain}|${settings.buildings !== 'off'}|${ionTokenOf(settings)}`;
+  const buildingsKey = `${settings.buildings}|${ionTokenOf(settings)}`;
 
   // Create viewer once
   useEffect(() => {
     if (!containerRef.current) return;
-    configureIon(settings.ionToken);
+    configureIon(ionTokenOf(settings));
     const viewer = new Cesium.Viewer(containerRef.current, {
       animation: false,
       timeline: false,
@@ -65,7 +65,7 @@ export function MapView({ flight }: { flight: Flight }) {
     const viewer = viewerRef.current;
     if (!viewer || !ready) return;
     let cancelled = false;
-    configureIon(settings.ionToken);
+    configureIon(ionTokenOf(settings));
     applyImagery(viewer, settings).catch((e) => {
       if (!cancelled) setError(`Kartlag kunne ikke lastes: ${e?.message ?? e}`);
     });
@@ -80,7 +80,7 @@ export function MapView({ flight }: { flight: Flight }) {
     if (!viewer || !ready) return;
     let tileset: Cesium.Cesium3DTileset | null = null;
     let cancelled = false;
-    configureIon(settings.ionToken);
+    configureIon(ionTokenOf(settings));
     addBuildings(viewer, settings)
       .then((ts) => {
         if (cancelled && ts && !viewer.isDestroyed()) viewer.scene.primitives.remove(ts);
@@ -102,7 +102,7 @@ export function MapView({ flight }: { flight: Flight }) {
     if (!viewer || !ready) return;
     let cancelled = false;
     (async () => {
-      configureIon(settings.ionToken);
+      configureIon(ionTokenOf(settings));
       const terrain = await createTerrain(settings);
       if (cancelled || viewer.isDestroyed()) return;
       viewer.terrainProvider = terrain;

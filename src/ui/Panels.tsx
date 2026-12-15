@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Flight } from '../model/flight';
 import { EVENT_COLORS } from '../map/scene';
 import { playback } from '../state/playback';
-import { updateSettings, useSettings, type BaseLayer } from '../state/settings';
+import { BUILTIN_ION_TOKEN, ionTokenOf, updateSettings, useSettings, type BaseLayer } from '../state/settings';
 import { fmtDist, fmtNum, fmtTime, FW_NAMES, fmtDate } from './format';
 import { csvColumns, toCsv, toGeoJson, toGpx, toKml, toKmz, FALLBACK_START } from '../export/formats';
 import { VideoExport } from './VideoExport';
@@ -168,8 +168,8 @@ export function SettingsPanel() {
           <option value="esri">Flyfoto (Esri)</option>
           <option value="kartverket">Topografisk (Kartverket, Norge)</option>
           <option value="osm">Kart (OpenStreetMap)</option>
-          <option value="ion" disabled={!s.ionToken}>
-            Flyfoto (Cesium ion / Bing){s.ionToken ? '' : ' – krever token'}
+          <option value="ion" disabled={!ionTokenOf(s)}>
+            Flyfoto (Cesium ion / Bing){ionTokenOf(s) ? '' : ' – krever token'}
           </option>
         </select>
       </label>
@@ -185,7 +185,9 @@ export function SettingsPanel() {
           onChange={(e) => updateSettings({ ionToken: e.target.value.trim() })}
         />
         <span className="muted small">
-          Gir terreng og Bing-flyfoto. Lagres bare i denne nettleseren. Uten token vises kartet på en flat jordklode.
+          {BUILTIN_ION_TOKEN
+            ? 'Nettsiden har et innebygd token, så dette feltet kan stå tomt. Legger du inn ditt eget, brukes det i stedet (lagres bare i denne nettleseren).'
+            : 'Gir terreng, Bing-flyfoto og 3D-bygg. Lagres bare i denne nettleseren. Uten token vises kartet på en flat jordklode.'}
         </span>
       </label>
       <label className="row">

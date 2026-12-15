@@ -41,6 +41,14 @@ const DEFAULTS: Settings = {
 
 const KEY = 'fpv-flightlogg-settings';
 
+/** Cesium ion token baked into the published site at build time (empty in local builds). */
+export const BUILTIN_ION_TOKEN: string = (import.meta.env.VITE_CESIUM_ION_TOKEN as string | undefined)?.trim() ?? '';
+
+/** The user's own token if they entered one, otherwise the built-in one. */
+export function ionTokenOf(s: Settings): string {
+  return s.ionToken || BUILTIN_ION_TOKEN;
+}
+
 function load(): Settings {
   try {
     const raw = localStorage.getItem(KEY);

@@ -6,7 +6,7 @@
 import * as Cesium from 'cesium';
 import { ArrayBufferTarget, FileSystemWritableFileStreamTarget, Muxer } from 'mp4-muxer';
 import type { Flight } from '../model/flight';
-import type { Settings } from '../state/settings';
+import { ionTokenOf, type Settings } from '../state/settings';
 import { FlightScene, addBuildings, applyImagery, configureIon, createTerrain } from '../map/scene';
 import type { FlightSample } from '../model/sample';
 import { fmtDist, fmtTime } from '../ui/format';
@@ -106,7 +106,7 @@ export async function exportVideo(
   const host = document.createElement('div');
   Object.assign(host.style, { position: 'fixed', left: '-20000px', top: '0', width: `${width}px`, height: `${height}px`, pointerEvents: 'none' });
   document.body.appendChild(host);
-  configureIon(settings.ionToken);
+  configureIon(ionTokenOf(settings));
   const viewer = new Cesium.Viewer(host, {
     animation: false,
     timeline: false,

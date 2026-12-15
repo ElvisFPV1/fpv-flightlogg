@@ -5,7 +5,7 @@
 import * as Cesium from 'cesium';
 import type { Flight, FlightEventKind } from '../model/flight';
 import { routeColorValues, routeHeights, ramp, robustRange, sampleFlight, type FlightSample } from '../model/sample';
-import type { Settings, BaseLayer, CameraMode } from '../state/settings';
+import { ionTokenOf, type Settings, type BaseLayer, type CameraMode } from '../state/settings';
 import { droneModelUri } from './droneModel';
 import { lowerIndex } from '../model/math';
 
@@ -67,7 +67,7 @@ export function createLabelOverlays(): Cesium.ImageryProvider[] {
 
 /** Base imagery plus optional label overlays, replacing whatever the viewer shows. */
 export async function applyImagery(viewer: Cesium.Viewer, settings: Settings) {
-  const base = await createImagery(settings.baseLayer, settings.ionToken);
+  const base = await createImagery(settings.baseLayer, ionTokenOf(settings));
   if (viewer.isDestroyed()) return;
   viewer.imageryLayers.removeAll();
   viewer.imageryLayers.addImageryProvider(base);
@@ -76,7 +76,7 @@ export async function applyImagery(viewer: Cesium.Viewer, settings: Settings) {
 
 export async function createTerrain(settings: Settings): Promise<Cesium.TerrainProvider> {
   // 3D buildings sit on real ground heights, so they always need the world terrain.
-  if ((settings.useTerrain || settings.buildings !== 'off') && settings.ionToken) {
+  if ((settings.useTerrain || settings.buildings !== 'off') && ionTokenOf(settings)) {
     try {
       return await Cesium.createWorldTerrainAsync();
     } catch (e) {
@@ -89,7 +89,7 @@ export async function createTerrain(settings: Settings): Promise<Cesium.TerrainP
 /** Add 3D buildings (Cesium OSM Buildings or Google Photorealistic 3D Tiles). */
 export async function addBuildings(viewer: Cesium.Viewer, settings: Settings): Promise<Cesium.Cesium3DTileset | null> {
   viewer.scene.globe.show = true;
-  if (settings.buildings === 'off' || !settings.ionToken) return null;
+  if (settings.buildings === 'off' || !ionTokenOf(settings)) return null;
   const tileset =
     settings.buildings === 'google'
       ? await Cesium.createGooglePhotorealistic3DTileset()
