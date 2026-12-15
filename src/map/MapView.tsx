@@ -84,7 +84,12 @@ export function MapView({ flight }: { flight: Flight }) {
     addBuildings(viewer, settings)
       .then((ts) => {
         if (cancelled && ts && !viewer.isDestroyed()) viewer.scene.primitives.remove(ts);
-        else tileset = ts;
+        else {
+          tileset = ts;
+          // The visible ground changed: put the route start back on it
+          const scene = sceneRef.current;
+          if (ts && scene) scene.groundOffset(getSettings().altitudeSource).then((offset) => !cancelled && updateSettings({ altitudeOffset: offset }));
+        }
       })
       .catch((e) => {
         if (!cancelled) setError(`3D-bygg kunne ikke lastes: ${e?.message ?? e}`);

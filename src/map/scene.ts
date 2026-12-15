@@ -5,7 +5,7 @@
 import * as Cesium from 'cesium';
 import type { Flight, FlightEventKind } from '../model/flight';
 import { routeColorValues, routeHeights, ramp, robustRange, sampleFlight, type FlightSample } from '../model/sample';
-import { ionTokenOf, type Settings, type BaseLayer, type CameraMode, type AltitudeSource } from '../state/settings';
+import { getSettings, ionTokenOf, type Settings, type BaseLayer, type CameraMode, type AltitudeSource } from '../state/settings';
 import { droneModelUri, DISC_NODES, PROP_NODES } from './droneModel';
 import { lowerIndex } from '../model/math';
 
@@ -207,9 +207,20 @@ export class FlightScene {
     const g = this.flight.gps;
     if (!g || g.count === 0) return 0;
     const heights = routeHeights(this.flight, source);
-    let ground = 0;
+    let ground: number | null = null;
+    // With Google photorealistic 3D the visible ground is the 3D tiles, not the terrain model
+    if (getSettings().buildings === 'google') {
+      try {
+        const exclude = [...(this.route ? [this.route] : []), ...this.entities];
+        const [c] = await this.viewer.scene.sampleHeightMostDetailed([Cesium.Cartographic.fromDegrees(g.lon[0], g.lat[0])], exclude);
+        if (c?.height != null && Number.isFinite(c.height)) ground = c.height;
+      } catch (e) {
+        console.warn('Klarte ikke å måle høyden på 3D-flisene', e);
+      }
+    }
     const tp = this.viewer.terrainProvider;
-    if (!(tp instanceof Cesium.EllipsoidTerrainProvider)) {
+    if (ground == null && tp instanceof Cesium.EllipsoidTerrainProvider) ground = 0;
+    if (ground == null) {
       try {
         const [c] = await Cesium.sampleTerrainMostDetailed(tp, [Cesium.Cartographic.fromDegrees(g.lon[0], g.lat[0])]);
         ground = c.height ?? 0;
