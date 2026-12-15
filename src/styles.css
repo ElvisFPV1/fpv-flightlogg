@@ -414,7 +414,33 @@ code {
 .meta {
   display: grid;
   gap: 2px;
-  margin-bottom: var(--s3);
+  margin: var(--s2) 0 var(--s4);
+}
+.meta .craft {
+  font-family: var(--font-head);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.headline {
+  display: flex;
+  gap: var(--s6);
+  padding: var(--s3) 0 var(--s4);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.hl-v {
+  font-family: var(--mono);
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.hl-k {
+  color: var(--muted);
+  margin-top: var(--s1);
+}
+.panel section h3 {
+  margin-top: var(--s4);
 }
 table.stats {
   width: 100%;
@@ -571,57 +597,96 @@ table.stats td:last-child {
   color: var(--accent-ink);
   font-weight: 600;
 }
-.map-toolbar .ghost,
-.tb-field {
+.map-toolbar .ghost {
   background: var(--overlay);
 }
-.tb-field {
-  display: inline-flex;
-  gap: var(--s2);
-  align-items: center;
-  padding: 3px var(--s2);
-  border-radius: var(--r-sm);
+.map-toolbar .ghost.on {
+  border-color: var(--accent);
+}
+.view-menu {
+  position: relative;
+}
+.view-pop {
+  position: absolute;
+  top: calc(100% + var(--s2));
+  left: 0;
+  width: 280px;
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4) var(--s4);
+  background: rgba(20, 23, 28, 0.98);
   border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 6;
+}
+.vp-row {
+  display: grid;
+  gap: var(--s1);
   font-size: var(--fs-xs);
   color: var(--muted);
 }
-.tb-field select,
-.tb-field input {
-  padding: 2px var(--s1);
+.vp-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--text);
 }
 .hud-stack {
   position: absolute;
   left: var(--s3);
-  bottom: var(--s6);
+  bottom: var(--s7);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--s2);
-  max-width: calc(100% - 96px);
+  gap: var(--s3);
+  max-width: calc(100% - 300px);
 }
+/* OSD: values straight on the map, like the goggles. No box, outlined text. */
 .hud {
-  background: var(--overlay);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: var(--s2) var(--s3);
-  min-width: 176px;
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
   pointer-events: none;
+  font-variant-numeric: tabular-nums;
 }
-.hud-row {
+.osd {
+  --osd-shadow: 0 0 2px #000, 0 0 2px #000, 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 12px rgba(0, 0, 0, 0.55);
+  color: #fff;
+  text-shadow: var(--osd-shadow);
+  display: grid;
+  gap: var(--s3);
+}
+.osd-item {
   display: flex;
-  justify-content: space-between;
-  gap: var(--s4);
-  font-size: var(--fs-xs);
-  line-height: 1.6;
+  flex-direction: column;
+  line-height: 1.1;
 }
-.hud-row span {
-  color: var(--muted);
-  font-family: var(--font);
-}
-.hud-row b {
+.osd-v {
+  font-family: var(--mono);
   font-weight: 500;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.osd-k {
+  font-size: var(--fs-xs);
+  color: #d5dbe3;
+  margin-top: 2px;
+}
+.osd-main {
+  display: flex;
+  gap: var(--s5);
+}
+.osd-main .osd-item {
+  min-width: 96px;
+}
+.osd-main .osd-v {
+  font-size: 22px;
+}
+.osd-grid .osd-item {
+  min-width: 64px;
+}
+.osd-grid {
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  gap: var(--s2) var(--s5);
 }
 .legend {
   position: absolute;
@@ -701,37 +766,103 @@ table.stats td:last-child {
   width: 40px;
   padding: 6px 0;
 }
+/* Flight strip: labelled event ticks above a slim track with the flown part filled */
 .timeline .track {
   position: relative;
   flex: 1;
-  height: 28px;
+  height: 44px;
 }
 .timeline input[type='range'] {
-  width: 100%;
-  margin: 0;
-  height: 28px;
-}
-.ticks {
+  --p: 0%;
   position: absolute;
   left: 0;
   right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+.timeline input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) var(--p), var(--line-strong) var(--p));
+}
+.timeline input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.timeline input[type='range']::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.timeline input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 3px solid var(--accent);
+}
+.timeline input[type='range']::-moz-range-thumb {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 3px solid var(--accent);
+}
+.timeline input[type='range']:focus-visible {
+  outline-offset: 0;
+}
+/* Ticks are inset by half the thumb so they line up with the thumb centre */
+.ticks {
+  position: absolute;
+  left: 7px;
+  right: 7px;
   top: 0;
-  height: 6px;
+  height: 28px;
   pointer-events: none;
 }
 button.tick {
   position: absolute;
-  top: -3px;
-  width: 4px;
-  height: 10px;
+  top: 14px;
+  width: 2px;
+  height: 14px;
   padding: 0;
   border: 0;
-  border-radius: 2px;
-  transform: translateX(-2px);
+  border-radius: 1px;
+  background: var(--c);
+  transform: translateX(-1px);
   pointer-events: auto;
 }
-button.tick:active:not(:disabled) {
+button.tick:hover:not(:disabled) {
+  background: var(--c);
+  width: 4px;
   transform: translateX(-2px);
+}
+button.tick:active:not(:disabled) {
+  transform: translateX(-1px);
+}
+button.tick span {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  padding-bottom: 1px;
+  font-size: var(--fs-xs);
+  line-height: 14px;
+  color: var(--c);
+  white-space: nowrap;
+}
+button.tick.r span {
+  left: auto;
+  right: 0;
 }
 .time {
   font-family: var(--mono);
@@ -973,32 +1104,41 @@ button.mc:disabled {
 
 /* Coordinates (bottom left, above the HUD) */
 .coord-box {
-  background: var(--overlay);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: var(--s2) var(--s3);
-  font-size: var(--fs-xs);
-}
-.coord-top {
   display: flex;
+  align-items: center;
   gap: var(--s3);
-  align-items: baseline;
-}
-.coord-label {
-  color: var(--muted);
+  background: var(--overlay);
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s2);
+  font-size: var(--fs-xs);
 }
 .coord-val {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   user-select: all;
-  font-size: var(--fs-xs);
 }
 .coord-actions {
   display: flex;
   gap: var(--s2);
   align-items: center;
-  margin-top: var(--s2);
-  flex-wrap: wrap;
+}
+button.link {
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--line-strong);
+}
+button.link:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+  text-decoration-color: currentColor;
+}
+button.link:active:not(:disabled) {
+  transform: none;
 }
 button.small {
   padding: 2px var(--s2);

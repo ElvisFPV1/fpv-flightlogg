@@ -10,43 +10,81 @@ import { WarnIcon } from './icons';
 
 export function SummaryPanel({ flight }: { flight: Flight }) {
   const s = flight.summary;
-  const rows: [string, string][] = [
-    ['Flytid', fmtTime(s.duration)],
-    ['Distanse', fmtDist(s.distance)],
-    ['Maks fart', s.maxSpeed != null ? fmtNum(s.maxSpeed * 3.6, 0, 'km/t') : '–'],
-    ['Snittfart (i bevegelse)', s.avgSpeed != null ? fmtNum(s.avgSpeed * 3.6, 0, 'km/t') : '–'],
-    ['Maks høyde over hjem', fmtNum(s.maxAltRel, 0, 'm')],
-    ['Maks høyde (moh.)', fmtNum(s.maxAltMsl, 0, 'm')],
-    ['Maks avstand fra hjem', fmtDist(s.maxDistHome)],
-    ['Forbruk', s.mAhUsed ? fmtNum(s.mAhUsed, 0, 'mAh') : '–'],
-    ['Laveste spenning', s.minVoltage != null ? `${fmtNum(s.minVoltage, 2, 'V')}${s.cells ? ` (${(s.minVoltage / s.cells).toFixed(2)} V/celle)` : ''}` : '–'],
-    ['Batteri', s.cells ? `${s.cells}S, start ${fmtNum(s.maxVoltage, 2, 'V')}` : '–'],
-    ['Maks strøm', s.maxCurrent ? fmtNum(s.maxCurrent, 0, 'A') : '–'],
-    ['Satellitter', s.minSats != null ? `${s.minSats}–${s.maxSats}` : '–'],
+  const dash = '–';
+  const kmh = (v: number | null | undefined) => (v != null ? fmtNum(v * 3.6, 0, 'km/t') : dash);
+  const groups: [string, [string, string][]][] = [
+    [
+      'Fart',
+      [
+        ['Maks', kmh(s.maxSpeed)],
+        ['Snitt i bevegelse', kmh(s.avgSpeed)],
+      ],
+    ],
+    [
+      'Høyde og avstand',
+      [
+        ['Maks over hjem', fmtNum(s.maxAltRel, 0, 'm')],
+        ['Maks over havet', fmtNum(s.maxAltMsl, 0, 'm')],
+        ['Lengst fra hjem', fmtDist(s.maxDistHome)],
+      ],
+    ],
+    [
+      'Batteri',
+      [
+        ['Pakke', s.cells ? `${s.cells}S, start ${fmtNum(s.maxVoltage, 2, 'V')}` : dash],
+        ['Laveste spenning', s.minVoltage != null ? `${fmtNum(s.minVoltage, 2, 'V')}${s.cells ? ` · ${(s.minVoltage / s.cells).toFixed(2)} V/celle` : ''}` : dash],
+        ['Forbruk', s.mAhUsed ? fmtNum(s.mAhUsed, 0, 'mAh') : dash],
+        ['Maks strøm', s.maxCurrent ? fmtNum(s.maxCurrent, 0, 'A') : dash],
+      ],
+    ],
+    ['GPS', [['Satellitter', s.minSats != null ? `${s.minSats}–${s.maxSats}` : dash]]],
   ];
+  const distance = fmtDist(s.distance);
   return (
     <div className="panel">
       <div className="meta">
-        <div>
-          <b>{flight.craftName || 'Uten navn'}</b> · {FW_NAMES[flight.firmwareType]} {flight.firmwareVersion}
-          {flight.craftKind === 'plane' ? ' · fly' : ''}
-        </div>
-        <div className="muted">{flight.firmwareRevision}</div>
-        <div className="muted">{fmtDate(flight.startDatetime)}</div>
+        <div className="craft">{flight.craftName || 'Uten navn'}</div>
         <div className="muted">
-          Attitude: {flight.attitude.source === 'logged' ? 'logget' : flight.attitude.source === 'estimated' ? 'estimert fra gyro/akselerometer' : 'fra GPS-kurs'}
+          {FW_NAMES[flight.firmwareType]} {flight.firmwareVersion}
+          {flight.craftKind === 'plane' ? ' · fly' : ''} · {fmtDate(flight.startDatetime)}
+        </div>
+        <div className="muted small">
+          {flight.firmwareRevision} · attitude{' '}
+          {flight.attitude.source === 'logged' ? 'logget' : flight.attitude.source === 'estimated' ? 'estimert fra gyro/akselerometer' : 'fra GPS-kurs'}
         </div>
       </div>
-      <table className="stats">
-        <tbody>
-          {rows.map(([k, v]) => (
-            <tr key={k}>
-              <td>{k}</td>
-              <td>{v}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="headline">
+        <div>
+          <div className="hl-v">{fmtTime(s.duration)}</div>
+          <div className="hl-k">Flytid</div>
+        </div>
+        {distance !== dash && (
+          <div>
+            <div className="hl-v">{distance}</div>
+            <div className="hl-k">Distanse</div>
+          </div>
+        )}
+      </div>
+      {groups.map(([title, rows]) => {
+        const shown = rows.filter(([, v]) => v !== dash);
+        if (!shown.length) return null;
+        return (
+          <section key={title}>
+            <h3>{title}</h3>
+            <table className="stats">
+              <tbody>
+                {shown.map(([k, v]) => (
+                  <tr key={k}>
+                    <td>{k}</td>
+                    <td>{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        );
+      })}
+      {!flight.gps && <p className="muted small">Fart, høyde og avstand krever GPS i loggen.</p>}
       {flight.warnings.length > 0 && (
         <div className="warnings">
           {flight.warnings.map((w, i) => (

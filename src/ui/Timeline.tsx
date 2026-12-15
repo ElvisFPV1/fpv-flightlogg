@@ -1,10 +1,35 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { Flight } from '../model/flight';
+import type { Flight, FlightEvent, FlightEventKind } from '../model/flight';
 import { EVENT_COLORS } from '../map/scene';
 import { playback } from '../state/playback';
 import { fmtTime } from './format';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
+
+/** Short labels for the events that matter when scrubbing. Other events get an unlabelled tick. */
+const STRIP_LABELS: Partial<Record<FlightEventKind, string>> = {
+  arm: 'Arm',
+  disarm: 'Disarm',
+  failsafe: 'Failsafe',
+  rescue: 'Rescue/RTH',
+  imu: 'IMU',
+  end: 'Slutt',
+};
+
+/** Pick which ticks get a text label, skipping ones that would collide with the previous label. */
+function labelled(events: FlightEvent[], dur: number): Set<FlightEvent> {
+  const out = new Set<FlightEvent>();
+  let last = -Infinity;
+  for (const e of events) {
+    const label = STRIP_LABELS[e.kind];
+    if (!label) continue;
+    const p = e.t / Math.max(dur, 0.001);
+    if (p - last < 0.07) continue;
+    out.add(e);
+    last = p;
+  }
+  return out;
+}
 
 function usePlaybackState() {
   return useSyncExternalStore(
@@ -22,7 +47,11 @@ export function Timeline({ flight }: { flight: Flight }) {
 
   useEffect(() => {
     const update = (t: number) => {
-      if (sliderRef.current && !dragging) sliderRef.current.value = String(t);
+      const el = sliderRef.current;
+      if (el) {
+        if (!dragging) el.value = String(t);
+        el.style.setProperty('--p', `${(Number(el.value) / Math.max(dur, 0.001)) * 100}%`);
+      }
       if (timeRef.current) timeRef.current.textContent = `${fmtTime(t)} / ${fmtTime(dur)}`;
     };
     update(playback.t);
@@ -44,6 +73,7 @@ export function Timeline({ flight }: { flight: Flight }) {
   }, []);
 
   const markers = flight.events.filter((e) => e.kind !== 'resume');
+  const withLabel = labelled(markers, dur);
   return (
     <div className="timeline">
       <button className="play primary" onClick={() => playback.toggle()} title="Spill av / pause (mellomrom)">
@@ -73,11 +103,14 @@ export function Timeline({ flight }: { flight: Flight }) {
           {markers.map((e, i) => (
             <button
               key={i}
-              className="tick"
-              style={{ left: `${(e.t / Math.max(dur, 0.001)) * 100}%`, background: EVENT_COLORS[e.kind] }}
+              className={`tick${withLabel.has(e) ? ' labelled' : ''}${e.t / Math.max(dur, 0.001) > 0.92 ? ' r' : ''}`}
+              style={{ left: `${(e.t / Math.max(dur, 0.001)) * 100}%`, ['--c' as string]: EVENT_COLORS[e.kind] }}
               title={`${fmtTime(e.t)} ${e.label}`}
+              aria-label={`Hopp til ${e.label}, ${fmtTime(e.t)}`}
               onClick={() => playback.seek(e.t)}
-            />
+            >
+              {withLabel.has(e) && <span>{STRIP_LABELS[e.kind]}</span>}
+            </button>
           ))}
         </div>
       </div>

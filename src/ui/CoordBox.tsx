@@ -80,16 +80,13 @@ export function CoordBox({ flight }: { flight: Flight }) {
 
   return (
     <div className="coord-box">
-      <div className="coord-top">
-        <span className="coord-label">Posisjon</span>
-        <span className="coord-val" ref={textRef} />
-      </div>
+      <span className="coord-val" ref={textRef} />
       <div className="coord-actions">
-        <button className="ghost small" onClick={copyPoint} title="Kopier posisjonen ved tidspunktet på tidslinjen">
+        <button className="link" onClick={copyPoint} title="Kopier posisjonen ved tidspunktet på tidslinjen">
           Kopier
         </button>
-        <button className="ghost small" onClick={copyTrack} title="Kopier hele GPS-sporet som CSV (breddegrad, lengdegrad, høyde, tid)">
-          Kopier hele sporet
+        <button className="link" onClick={copyTrack} title="Kopier hele GPS-sporet som CSV (breddegrad, lengdegrad, høyde, tid)">
+          Hele sporet
         </button>
         <span className="coord-flash" aria-live="polite">
           {flash}
