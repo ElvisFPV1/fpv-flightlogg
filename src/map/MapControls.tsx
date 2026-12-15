@@ -70,10 +70,10 @@ export function MapControls({ viewer, scene }: { viewer: Cesium.Viewer | null; s
         <button className="mc up" title="Se mer ovenfra" aria-label="Se mer ovenfra" disabled={fpv} {...hold(() => scene()?.tilt(5))}>
           <Icon d="M6 15l6-6 6 6" />
         </button>
-        <button className="mc left" title="Roter mot venstre" aria-label="Roter mot venstre" disabled={fpv} {...hold(() => scene()?.orbit(-6))}>
+        <button className="mc left" title="Roter mot venstre" aria-label="Roter mot venstre" disabled={fpv} {...hold(() => scene()?.orbit(6))}>
           <Icon d="M15 6l-6 6 6 6" />
         </button>
-        <button className="mc right" title="Roter mot høyre" aria-label="Roter mot høyre" disabled={fpv} {...hold(() => scene()?.orbit(6))}>
+        <button className="mc right" title="Roter mot høyre" aria-label="Roter mot høyre" disabled={fpv} {...hold(() => scene()?.orbit(-6))}>
           <Icon d="M9 6l6 6-6 6" />
         </button>
         <button className="mc down" title="Se mer fra siden" aria-label="Se mer fra siden" disabled={fpv} {...hold(() => scene()?.tilt(-5))}>

@@ -1,7 +1,7 @@
 /*
  * Design tokens
- * Direction: ground-station / OSD instrument. Orange is reserved for the main action,
- * the active camera mode, the playhead and the flight path itself.
+ * Direction: ground-station / OSD instrument. Betaflight yellow is reserved for the main action,
+ * the active camera mode and the playhead.
  * Spacing scale: 4, 8, 12, 16, 24, 32, 48. Radius: 4 (controls), 8 (panels).
  */
 :root {
@@ -13,11 +13,11 @@
   --line-strong: #3a414d;
   --text: #e6e9ef;
   --muted: #a3adba;
-  --accent: #ff6a1a;
-  --accent-hover: #ff8442;
-  --accent-ink: #140a03;
-  --accent-soft: rgba(255, 106, 26, 0.14);
-  --warn: #f5c04a;
+  --accent: #ffbb00;
+  --accent-hover: #ffc933;
+  --accent-ink: #1a1400;
+  --accent-soft: rgba(255, 187, 0, 0.14);
+  --warn: #ff9f43;
   --danger: #f26b6b;
   --danger-bg: #2a1214;
   --ok: #6bd69a;
@@ -105,8 +105,8 @@ button.primary:hover:not(:disabled) {
   border-color: var(--accent-hover);
 }
 button.primary:active:not(:disabled) {
-  background: #e85a0e;
-  border-color: #e85a0e;
+  background: #e6a800;
+  border-color: #e6a800;
 }
 button.ghost {
   background: transparent;
@@ -459,7 +459,7 @@ table.stats td:last-child {
 .warnings {
   margin-top: var(--s3);
   font-size: var(--fs-xs);
-  color: var(--warn);
+  color: #d5dbe3;
   display: grid;
   gap: var(--s1);
 }
@@ -470,6 +470,7 @@ table.stats td:last-child {
 }
 .warnings .icon {
   margin-top: 1px;
+  color: var(--warn);
 }
 .events {
   list-style: none;
@@ -602,6 +603,42 @@ table.stats td:last-child {
 }
 .map-toolbar .ghost.on {
   border-color: var(--accent);
+}
+.alt-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 3px var(--s1) 3px var(--s3);
+  background: var(--overlay);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+}
+.alt-title {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.seg.small {
+  background: transparent;
+}
+.seg.small button {
+  padding: 2px var(--s2);
+  font-size: var(--fs-xs);
+}
+.alt-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.alt-slider input[type='range'] {
+  width: 120px;
+  margin: 0;
+}
+.alt-val {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  min-width: 7ch;
+  text-align: right;
 }
 .view-menu {
   position: relative;

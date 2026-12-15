@@ -5,8 +5,8 @@
 import * as Cesium from 'cesium';
 import type { Flight, FlightEventKind } from '../model/flight';
 import { routeColorValues, routeHeights, ramp, robustRange, sampleFlight, type FlightSample } from '../model/sample';
-import { ionTokenOf, type Settings, type BaseLayer, type CameraMode } from '../state/settings';
-import { droneModelUri } from './droneModel';
+import { ionTokenOf, type Settings, type BaseLayer, type CameraMode, type AltitudeSource } from '../state/settings';
+import { droneModelUri, DISC_NODES, PROP_NODES } from './droneModel';
 import { lowerIndex } from '../model/math';
 
 export const EVENT_COLORS: Record<FlightEventKind, string> = {
@@ -122,11 +122,66 @@ export class FlightScene {
   private view = { headingOffset: 0, pitch: -15, range: 40 };
   /** What applyCamera last set, to detect mouse changes between frames */
   private applied: { heading: number; pitch: number; range: number } | null = null;
+  /** Arm/disarm times, sorted, for the propeller animation */
+  private armChanges: { t: number; armed: boolean }[] = [];
+  /** Propeller animation: accumulated angle (rad), rate (rev/s) at the current time, last clock reading */
+  private spin = { angle: 0, rate: 0, last: NaN };
+  /**
+   * Clock (s) that drives the propeller animation. The interactive map uses wall-clock time so the
+   * props keep turning while paused on an armed moment; the video renderer sets it to flight time.
+   */
+  spinClock: () => number = () => performance.now() / 1000;
 
   constructor(viewer: Cesium.Viewer, flight: Flight, settings: Settings) {
     this.viewer = viewer;
     this.flight = flight;
     this.settings = settings;
+    this.armChanges = flight.events
+      .filter((e) => e.kind === 'arm' || e.kind === 'disarm')
+      .map((e) => ({ t: e.t, armed: e.kind === 'arm' }))
+      .sort((a, b) => a.t - b.t);
+  }
+
+  /** Armed at time t (from arm/disarm events; logs start at arming) */
+  armedAt(t: number) {
+    let armed = false;
+    for (const c of this.armChanges) {
+      if (c.t > t) break;
+      armed = c.armed;
+    }
+    return armed;
+  }
+
+  /** Advance the propeller angle to the current clock reading */
+  private advanceSpin() {
+    const now = this.spinClock();
+    const dt = Number.isFinite(this.spin.last) ? Math.min(Math.max(now - this.spin.last, 0), 0.2) : 0;
+    this.spin.last = now;
+    this.spin.angle = (this.spin.angle + dt * this.spin.rate * Math.PI * 2) % (Math.PI * 2);
+  }
+
+  /** Node transformations that spin the props (alternating direction) and show the blur discs while spinning */
+  private propTransforms(kind: 'quad' | 'plane') {
+    const axis = kind === 'plane' ? Cesium.Cartesian3.UNIT_Z : Cesium.Cartesian3.UNIT_Y;
+    const out: Record<string, Cesium.NodeTransformationProperty> = {};
+    PROP_NODES[kind].forEach((name, i) => {
+      const dir = kind === 'plane' || i % 2 === 0 ? 1 : -1;
+      const q = new Cesium.Quaternion();
+      out[name] = new Cesium.NodeTransformationProperty({
+        rotation: new Cesium.CallbackProperty(() => {
+          this.advanceSpin();
+          return Cesium.Quaternion.fromAxisAngle(axis, dir * this.spin.angle, q);
+        }, false),
+      });
+    });
+    const shown = new Cesium.Cartesian3(1, 1, 1);
+    const hidden = new Cesium.Cartesian3(0.001, 0.001, 0.001);
+    for (const name of DISC_NODES[kind]) {
+      out[name] = new Cesium.NodeTransformationProperty({
+        scale: new Cesium.CallbackProperty(() => (this.spin.rate > 0 ? shown : hidden), false),
+      });
+    }
+    return out;
   }
 
   /** Sample terrain height at home (0 without terrain). */
@@ -142,6 +197,29 @@ export class FlightScene {
     } catch (e) {
       console.warn('Klarte ikke å hente terrenghøyde', e);
     }
+  }
+
+  /**
+   * Offset (m) that puts the first route point on the terrain under it, for the given altitude source.
+   * Without terrain the ground is the ellipsoid (height 0).
+   */
+  async groundOffset(source: AltitudeSource): Promise<number> {
+    const g = this.flight.gps;
+    if (!g || g.count === 0) return 0;
+    const heights = routeHeights(this.flight, source);
+    let ground = 0;
+    const tp = this.viewer.terrainProvider;
+    if (!(tp instanceof Cesium.EllipsoidTerrainProvider)) {
+      try {
+        const [c] = await Cesium.sampleTerrainMostDetailed(tp, [Cesium.Cartographic.fromDegrees(g.lon[0], g.lat[0])]);
+        ground = c.height ?? 0;
+      } catch (e) {
+        console.warn('Klarte ikke å hente terrenghøyde ved start', e);
+        ground = this.homeTerrainHeight;
+      }
+    }
+    const base = source === 'gpsMsl' ? 0 : this.homeTerrainHeight;
+    return Math.round((ground - base - heights[0]) * 2) / 2;
   }
 
   /** Height (ellipsoidal) to add to route heights */
@@ -175,7 +253,7 @@ export class FlightScene {
       }
     } else {
       this.colorRange = null;
-      for (let k = 0; k < g.count; k++) colors[k] = Cesium.Color.fromCssColorString('#ff6a1a');
+      for (let k = 0; k < g.count; k++) colors[k] = Cesium.Color.fromCssColorString('#ffbb00');
     }
     this.route = this.viewer.scene.primitives.add(
       new Cesium.Primitive({
@@ -257,6 +335,7 @@ export class FlightScene {
         minimumPixelSize: 56,
         maximumScale: 400,
         scale: f.craftKind === 'plane' ? 1.2 : 0.8,
+        nodeTransformations: new Cesium.PropertyBag(this.propTransforms(f.craftKind)),
       },
     });
     if (this.lastSample) this.update(this.lastSample.t);
@@ -292,6 +371,9 @@ export class FlightScene {
   update(t: number): FlightSample {
     const s = sampleFlight(this.flight, t);
     this.lastSample = s;
+    // Idle spin when armed, faster with throttle (a readable 1.5-7.5 rev/s, not real RPM)
+    const thr = s.throttle != null ? Math.min(Math.max(s.throttle, 0), 100) : 30;
+    this.spin.rate = this.armedAt(t) ? 1.5 + thr * 0.06 : 0;
     const pos = this.positionAt(t);
     if (!pos || !this.drone) return s;
     const hpr = new Cesium.HeadingPitchRoll(

@@ -112,6 +112,11 @@ export function MapView({ flight }: { flight: Flight }) {
       sceneRef.current = scene;
       await scene.sampleHomeTerrain();
       if (cancelled) return;
+      // Start every flight (and every terrain change) with the route's first point on the ground
+      const offset = await scene.groundOffset(getSettings().altitudeSource);
+      if (cancelled) return;
+      scene.settings = { ...getSettings(), altitudeOffset: offset };
+      if (offset !== getSettings().altitudeOffset) updateSettings({ altitudeOffset: offset });
       scene.build();
       setLegend(scene.colorRange);
       scene.setCameraMode(settings.cameraMode);
@@ -160,7 +165,14 @@ export function MapView({ flight }: { flight: Flight }) {
           if (settings.cameraMode !== 'free') return;
           sceneRef.current?.zoomToRoute();
         }}
-        onAlignTerrain={() => alignToTerrain(sceneRef.current)}
+        onGround={async (source) => {
+          const scene = sceneRef.current;
+          if (!scene) {
+            updateSettings({ altitudeSource: source });
+            return;
+          }
+          updateSettings({ altitudeSource: source, altitudeOffset: await scene.groundOffset(source) });
+        }}
       />
       <LayerPicker />
       <MapControls viewer={ready ? viewerRef.current : null} scene={() => sceneRef.current} />
@@ -176,16 +188,6 @@ export function MapView({ flight }: { flight: Flight }) {
       )}
     </div>
   );
-}
-
-/** Set the manual offset so the start of the route sits on the terrain at home. */
-function alignToTerrain(scene: FlightScene | null) {
-  if (!scene?.flight.gps) return;
-  const s = getSettings();
-  const g = scene.flight.gps;
-  // gpsMsl uses raw GPS heights: offset = terrain - first GPS height. Relative modes start at terrain.
-  const offset = s.altitudeSource === 'gpsMsl' ? scene.homeTerrainHeight - g.altMsl[0] : 0;
-  updateSettings({ altitudeOffset: Math.round(offset * 10) / 10 });
 }
 
 function Legend({ range }: { range: NonNullable<FlightScene['colorRange']> }) {

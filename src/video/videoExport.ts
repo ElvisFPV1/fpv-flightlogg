@@ -133,6 +133,9 @@ export async function exportVideo(
 
   const scene = new FlightScene(viewer, flight, { ...settings, cameraMode: opts.camera });
   await scene.sampleHomeTerrain();
+  // Props spin with flight time, so every frame is the same however long it takes to render
+  let frameTime = opts.start;
+  scene.spinClock = () => frameTime;
   scene.build();
   scene.setCameraMode(opts.camera);
 
@@ -162,6 +165,7 @@ export async function exportVideo(
       if (signal.aborted) throw new Error('Avbrutt');
       if (encodeError) throw encodeError;
       const t = opts.start + i / fps;
+      frameTime = t;
       const sample = scene.update(t);
       await renderUntilLoaded(i === 0 ? Math.max(15000, opts.tileWaitMs) : opts.tileWaitMs);
       ctx.drawImage(viewer.canvas, 0, 0, width, height);
@@ -309,7 +313,7 @@ function drawOverlays(
       ctx.fill();
     }
     const [px, py] = minimap.project(s.lat, s.lon);
-    ctx.fillStyle = '#ff6a1a';
+    ctx.fillStyle = '#ffbb00';
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = 2 * u;
     ctx.beginPath();

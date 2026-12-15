@@ -14,6 +14,17 @@ interface Mesh {
   color: RGBA;
 }
 
+/** A named glTF node: its meshes are built around the node origin, placed at `translation`. */
+interface Part {
+  name?: string;
+  translation?: V3;
+  meshes: Mesh[];
+}
+
+/** Names of the spinning nodes, so the scene can animate them. Spin axis is glTF +Y (quad) or +Z (plane). */
+export const PROP_NODES = { quad: ['prop0', 'prop1', 'prop2', 'prop3'], plane: ['prop0'] } as const;
+export const DISC_NODES = { quad: ['disc0', 'disc1', 'disc2', 'disc3'], plane: [] as string[] } as const;
+
 const CARBON: RGBA = [0.06, 0.06, 0.07, 1];
 const CARBON_EDGE: RGBA = [0.16, 0.16, 0.18, 1];
 const ALU_RED: RGBA = [0.75, 0.08, 0.08, 1];
@@ -118,8 +129,9 @@ function blade(hub: V3, a: number, len: number, color: RGBA): Mesh[] {
   ];
 }
 
-function quadMeshes(): Mesh[] {
+function quadParts(): Part[] {
   const m: Mesh[] = [];
+  const parts: Part[] = [{ meshes: m }];
   const armR = 0.3; // centre to motor
   const motors: V3[] = [45, 135, 225, 315].map((deg) => {
     const a = (deg * Math.PI) / 180;
@@ -162,44 +174,53 @@ function quadMeshes(): Mesh[] {
     m.push(cyl([x, 0.036, z], 0.037, 0.038, MOTOR_BELL)); // bell
     m.push(cyl([x, 0.057, z], 0.03, 0.006, i % 2 ? ALU_RED : MOTOR_DARK)); // cap
     m.push(cyl([x, 0.068, z], 0.006, 0.02, MOTOR_DARK, 'y', 8)); // shaft + nut
+    // Prop and its blur disc are their own nodes at the hub, so they can spin
     const hub: V3 = [x, 0.07, z];
-    m.push(cyl(hub, 0.016, 0.012, front ? PROP_FRONT : PROP_REAR, 'y', 16));
+    const o: V3 = [0, 0, 0];
     const a0 = 0.6 + i * 1.3; // different stop angle per prop so they don't look stamped
     const col = front ? PROP_FRONT : PROP_REAR;
-    m.push(...blade(hub, a0, propR - 0.012, col), ...blade(hub, a0 + Math.PI, propR - 0.012, col));
-    // faint disc so the props read as spinning
-    m.push(cyl([x, 0.07, z], propR, 0.002, front ? BLUR_FRONT : BLUR_REAR, 'y', 40));
+    parts.push({
+      name: `prop${i}`,
+      translation: hub,
+      meshes: [cyl(o, 0.016, 0.012, col, 'y', 16), ...blade(o, a0, propR - 0.012, col), ...blade(o, a0 + Math.PI, propR - 0.012, col)],
+    });
+    // faint disc so the props read as spinning (hidden while disarmed)
+    parts.push({ name: `disc${i}`, translation: hub, meshes: [cyl(o, propR, 0.002, front ? BLUR_FRONT : BLUR_REAR, 'y', 40)] });
   });
-  return m;
+  return parts;
 }
 
-function planeMeshes(): Mesh[] {
-  return [
+function planeParts(): Part[] {
+  const body = [
     box([0, 0, 0], [0.22, 0.22, 1.6], WING), // fuselage
     box([0, 0.02, 0.15], [2.4, 0.05, 0.45], WING), // wing
     box([1.15, 0.03, 0.15], [0.12, 0.06, 0.45], ACCENT), // wingtip (left, +X)
     box([-1.15, 0.03, 0.15], [0.12, 0.06, 0.45], [0.1, 0.8, 0.2, 1]), // wingtip (right)
     box([0, 0.03, -0.72], [0.8, 0.04, 0.25], WING), // stabiliser
     box([0, 0.2, -0.72], [0.04, 0.35, 0.25], ACCENT), // fin
-    cyl([0, 0, 0.82], 0.07, 0.1, ACCENT, 'z'), // nose / spinner
-    box([0, 0, 0.88], [0.5, 0.02, 0.04], [0.15, 0.15, 0.16, 1]), // propeller
+  ];
+  return [
+    { meshes: body },
+    {
+      name: 'prop0',
+      translation: [0, 0, 0.85],
+      meshes: [
+        cyl([0, 0, -0.03], 0.07, 0.1, ACCENT, 'z'), // spinner
+        box([0, 0, 0.03], [0.5, 0.02, 0.04], [0.15, 0.15, 0.16, 1]), // propeller
+      ],
+    },
   ];
 }
 
-function buildGltf(meshes: Mesh[]): string {
-  // Merge meshes by colour -> one primitive per colour
-  const groups = new Map<string, Mesh[]>();
-  for (const mesh of meshes) {
-    const key = mesh.color.join(',');
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(mesh);
-  }
+function buildGltf(parts: Part[]): string {
   const chunks: ArrayBuffer[] = [];
   let offset = 0;
   const bufferViews: object[] = [];
   const accessors: object[] = [];
-  const primitives: object[] = [];
   const materials: object[] = [];
+  const materialIndex = new Map<string, number>();
+  const gltfMeshes: object[] = [];
+  const nodes: object[] = [];
   const pushView = (data: ArrayBuffer, target: number) => {
     const pad = (4 - (data.byteLength % 4)) % 4;
     bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: data.byteLength, target });
@@ -208,33 +229,9 @@ function buildGltf(meshes: Mesh[]): string {
     offset += data.byteLength + pad;
     return bufferViews.length - 1;
   };
-  for (const [key, list] of groups) {
-    const pos: number[] = [];
-    const nor: number[] = [];
-    const idx: number[] = [];
-    for (const mesh of list) {
-      const base = pos.length / 3;
-      pos.push(...mesh.pos);
-      nor.push(...mesh.nor);
-      for (const k of mesh.idx) idx.push(base + k);
-    }
-    const min = [Infinity, Infinity, Infinity];
-    const max = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < pos.length; i += 3) {
-      for (let k = 0; k < 3; k++) {
-        min[k] = Math.min(min[k], pos[i + k]);
-        max[k] = Math.max(max[k], pos[i + k]);
-      }
-    }
-    const pv = pushView(new Float32Array(pos).buffer, 34962);
-    const nv = pushView(new Float32Array(nor).buffer, 34962);
-    const iv = pushView(new Uint16Array(idx).buffer, 34963);
-    accessors.push({ bufferView: pv, componentType: 5126, count: pos.length / 3, type: 'VEC3', min, max });
-    const pa = accessors.length - 1;
-    accessors.push({ bufferView: nv, componentType: 5126, count: nor.length / 3, type: 'VEC3' });
-    const na = accessors.length - 1;
-    accessors.push({ bufferView: iv, componentType: 5123, count: idx.length, type: 'SCALAR' });
-    const ia = accessors.length - 1;
+  const materialFor = (key: string) => {
+    const known = materialIndex.get(key);
+    if (known != null) return known;
     const color = key.split(',').map(Number);
     const isMetal = key === MOTOR_BELL.join(',') || key === ALU_RED.join(',');
     materials.push({
@@ -242,7 +239,49 @@ function buildGltf(meshes: Mesh[]): string {
       ...(color[3] < 1 ? { alphaMode: 'BLEND' } : {}),
       doubleSided: true,
     });
-    primitives.push({ attributes: { POSITION: pa, NORMAL: na }, indices: ia, material: materials.length - 1 });
+    materialIndex.set(key, materials.length - 1);
+    return materials.length - 1;
+  };
+  for (const part of parts) {
+    // Merge the part's meshes by colour -> one primitive per colour
+    const groups = new Map<string, Mesh[]>();
+    for (const mesh of part.meshes) {
+      const key = mesh.color.join(',');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(mesh);
+    }
+    const primitives: object[] = [];
+    for (const [key, list] of groups) {
+      const pos: number[] = [];
+      const nor: number[] = [];
+      const idx: number[] = [];
+      for (const mesh of list) {
+        const base = pos.length / 3;
+        pos.push(...mesh.pos);
+        nor.push(...mesh.nor);
+        for (const k of mesh.idx) idx.push(base + k);
+      }
+      const min = [Infinity, Infinity, Infinity];
+      const max = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < pos.length; i += 3) {
+        for (let k = 0; k < 3; k++) {
+          min[k] = Math.min(min[k], pos[i + k]);
+          max[k] = Math.max(max[k], pos[i + k]);
+        }
+      }
+      const pv = pushView(new Float32Array(pos).buffer, 34962);
+      const nv = pushView(new Float32Array(nor).buffer, 34962);
+      const iv = pushView(new Uint16Array(idx).buffer, 34963);
+      accessors.push({ bufferView: pv, componentType: 5126, count: pos.length / 3, type: 'VEC3', min, max });
+      const pa = accessors.length - 1;
+      accessors.push({ bufferView: nv, componentType: 5126, count: nor.length / 3, type: 'VEC3' });
+      const na = accessors.length - 1;
+      accessors.push({ bufferView: iv, componentType: 5123, count: idx.length, type: 'SCALAR' });
+      const ia = accessors.length - 1;
+      primitives.push({ attributes: { POSITION: pa, NORMAL: na }, indices: ia, material: materialFor(key) });
+    }
+    gltfMeshes.push({ primitives });
+    nodes.push({ mesh: gltfMeshes.length - 1, ...(part.name ? { name: part.name } : {}), ...(part.translation ? { translation: part.translation } : {}) });
   }
   const total = new Uint8Array(offset);
   let p = 0;
@@ -255,9 +294,9 @@ function buildGltf(meshes: Mesh[]): string {
   const gltf = {
     asset: { version: '2.0', generator: 'fpv-flightlogg' },
     scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0 }],
-    meshes: [{ primitives }],
+    scenes: [{ nodes: nodes.map((_, i) => i) }],
+    nodes,
+    meshes: gltfMeshes,
     materials,
     accessors,
     bufferViews,
@@ -270,6 +309,6 @@ let quadUri: string | null = null;
 let planeUri: string | null = null;
 
 export function droneModelUri(kind: 'quad' | 'plane'): string {
-  if (kind === 'plane') return (planeUri ??= buildGltf(planeMeshes()));
-  return (quadUri ??= buildGltf(quadMeshes()));
+  if (kind === 'plane') return (planeUri ??= buildGltf(planeParts()));
+  return (quadUri ??= buildGltf(quadParts()));
 }

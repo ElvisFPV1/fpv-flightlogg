@@ -26,7 +26,7 @@ const GROUP_ORDER: SeriesGroup[] = ['altitude', 'speed', 'throttle', 'battery', 
 
 const AXIS_FONT = '11px "JetBrains Mono", ui-monospace, monospace';
 const AXIS_LABEL_FONT = '500 12px Barlow, system-ui, sans-serif';
-const PALETTE = ['#ff7a1a', '#38bdf8', '#a3e635', '#f472b6', '#facc15', '#c084fc', '#2dd4bf', '#f87171', '#94a3b8', '#fb923c', '#60a5fa', '#4ade80'];
+const PALETTE = ['#ffbb00', '#38bdf8', '#a3e635', '#f472b6', '#2dd4bf', '#c084fc', '#f87171', '#94a3b8', '#fb923c', '#60a5fa', '#4ade80', '#e2e8f0'];
 
 const MAX_POINTS = 6000;
 
