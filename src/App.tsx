@@ -82,7 +82,7 @@ export default function App() {
         <input
           ref={inputRef}
           type="file"
-          accept=".bbl,.bfl,.txt,.csv,.BBL,.BFL,.TXT,.CSV"
+          accept=".bbl,.bfl,.txt,.csv,.bin,.BBL,.BFL,.TXT,.CSV,.BIN"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -153,7 +153,7 @@ function Landing({ onOpen }: { onOpen: () => void }) {
           Se flyturen din i 3D, rett fra <span className="nowrap">blackbox-loggen</span>
         </h1>
         <p className="lead">
-          Åpne en logg fra Betaflight eller INAV. Har dronen logget GPS, får du flyruta over terrenget med avspilling, grafer og eksport til GPX, KML og
+          Åpne en logg fra Betaflight, INAV eller ArduPilot. Har dronen logget GPS, får du flyruta over terrenget med avspilling, grafer og eksport til GPX, KML og
           video.
         </p>
         <div className="landing-actions">
@@ -164,7 +164,7 @@ function Landing({ onOpen }: { onOpen: () => void }) {
         </div>
         <dl className="landing-facts">
           <dt>Filer</dt>
-          <dd>.bbl, .bfl og .txt fra flykontrolleren, eller CSV fra Blackbox Explorer</dd>
+          <dd>.bbl, .bfl og .txt fra Betaflight/INAV, .bin fra ArduPilot, eller CSV fra Blackbox Explorer</dd>
           <dt>Personvern</dt>
           <dd>Loggen leses i nettleseren din og lastes aldri opp.</dd>
           <dt>Uten GPS</dt>
@@ -222,7 +222,7 @@ function NoGps({ flight }: { flight: Flight }) {
         <p>{flight.gpsMessage}</p>
         <p className="muted small">
           For å få kart: koble til GPS, sørg for fix før arming, og at GPS-felt logges i blackbox (Betaflight: <code>set blackbox_disable_gps = OFF</code>; INAV logger GPS
-          som standard). Analysen og grafene under fungerer uansett.
+          som standard; ArduPilot: GPS i <code>LOG_BITMASK</code>). Analysen og grafene under fungerer uansett.
         </p>
       </div>
       <HudOverlay flight={flight} />

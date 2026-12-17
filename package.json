@@ -1,7 +1,7 @@
 {
   "name": "fpv-flightlogg",
   "version": "0.1.0",
-  "description": "Analyse av Betaflight/INAV blackbox-logger med 3D-flyrute",
+  "description": "Analyse av Betaflight/INAV blackbox-logger og ArduPilot .bin-logger med 3D-flyrute",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

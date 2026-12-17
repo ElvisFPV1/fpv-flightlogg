@@ -3,6 +3,7 @@ import type { LogIndexEntry } from '../parser/parser';
 import type { Flight } from '../model/flight';
 import type { WorkerRequest, WorkerResponse } from '../worker/parse.worker';
 import { playback } from '../state/playback';
+import { isSupportedLogName, SUPPORTED_LOG_TEXT } from './fileTypes';
 
 export interface LoaderState {
   fileName: string | null;
@@ -42,8 +43,8 @@ export function useLogLoader() {
   const send = (m: WorkerRequest, transfer: Transferable[] = []) => workerRef.current?.postMessage(m, transfer);
 
   const openFile = useCallback(async (file: File) => {
-    if (!/\.(bbl|bfl|txt|csv)$/i.test(file.name)) {
-      setState((s) => ({ ...s, error: `«${file.name}» ser ikke ut som en blackbox-logg (.bbl, .bfl, .txt eller .csv).` }));
+    if (!isSupportedLogName(file.name)) {
+      setState((s) => ({ ...s, error: `«${file.name}» ser ikke ut som en flylogg (${SUPPORTED_LOG_TEXT}).` }));
       return;
     }
     playback.pause();

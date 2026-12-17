@@ -1,6 +1,6 @@
 # FPV Flightlogg
 
-Nettapp som analyserer blackbox-logger fra FPV-droner med **Betaflight** og **INAV**. Flyruta vises i et 3D-kart med avspilling, og du får grafer og eksport. Alt kjører lokalt i nettleseren, og loggfiler lastes aldri opp noe sted.
+Nettapp som analyserer blackbox-logger fra FPV-droner med **Betaflight** og **INAV**, og DataFlash-logger (.bin) fra **ArduPilot**. Flyruta vises i et 3D-kart med avspilling, og du får grafer og eksport. Alt kjører lokalt i nettleseren, og loggfiler lastes aldri opp noe sted.
 
 **Åpne appen:** <https://elvisfpv1.github.io/fpv-flightlogg/>
 
@@ -74,6 +74,7 @@ Enhetene er verifisert mot testloggene. GPS-høyden stemmer med baroen (korrelas
 
 ## Kjente begrensninger
 
+- ArduPilot `.bin`: posisjon, attitude (ATT), batteri (BAT/CURR), gass (CTUN/RCOU), RSSI, flymodus, arm/disarm og failsafe (ERR). Én fil deles i flyturer etter arm/disarm. Testet mot ArduCopter 3.3 (offentlig SITL-logg) og syntetiske 4.x-meldinger; `.tlog` støttes ikke ennå.
 - Testet mot Betaflight 4.2–4.3 og INAV 3.0. Nyere versjoner (BF 4.5/2025.x, INAV 7–8) bør testes med egne logger. Formatet er det samme, men feltlistene endres.
 - Betaflight eldre enn 4.0: spenning og strøm kan ha andre enheter (du får en advarsel).
 - «GPS, rå (moh.)» bruker havnivåhøyde, mens Cesium bruker ellipsoidehøyde. Forskjellen (geoiden) er ca. 40 m i Norge. Bruk «Mot terreng» eller juster manuelt.
@@ -98,4 +99,4 @@ Parser, modell og eksport er rene TypeScript-moduler uten DOM-avhengigheter. Byg
 
 ## Lisens
 
-GPL-3.0-or-later. Dekoderen og attitude-estimeringen er portert fra Betaflight og INAV Blackbox Explorer (GPL-3.0).
+GPL-3.0-or-later. Dekoderen og attitude-estimeringen er portert fra Betaflight og INAV Blackbox Explorer (GPL-3.0). ArduPilot-dekoderen bygger på JsDataflashParser og modusnavn fra UAV Log Viewer (GPL-3.0).

@@ -131,7 +131,9 @@ export function ExportPanel({ flight }: { flight: Flight }) {
     cols.map((c) => c.key).filter((k) => ['lat', 'lon', 'gpsAltRel', 'gpsSpeed', 'throttle', 'vbat', 'current', 'mah', 'rssi', 'gpsSats', 'gpsDist'].includes(k)),
   );
   const [rate, setRate] = useState(10);
-  const [raw, setRaw] = useState(false);
+  const [rawChoice, setRaw] = useState(false);
+  // ArduPilot logs have no fixed main frame layout; the .bin itself is the raw data
+  const raw = rawChoice && flight.firmwareType !== 'ardupilot';
   const [err, setErr] = useState<string | null>(null);
   const run = (fn: () => void) => {
     try {
@@ -158,9 +160,11 @@ export function ExportPanel({ flight }: { flight: Flight }) {
       <p className="muted small">KML/KMZ har animert gx:Track for Google Earth. Høyder er GPS-høyde (moh.).</p>
 
       <h3>CSV</h3>
-      <label className="row">
-        <input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} /> Alle rå felter (som logget, full rate)
-      </label>
+      {flight.firmwareType !== 'ardupilot' && (
+        <label className="row">
+          <input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} /> Alle rå felter (som logget, full rate)
+        </label>
+      )}
       {!raw && (
         <>
           <label className="row">

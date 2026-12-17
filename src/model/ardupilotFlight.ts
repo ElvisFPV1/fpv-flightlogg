@@ -140,7 +140,7 @@ export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName:
     firmwareRevision: fw.revision,
     craftName: fw.frame ?? '',
     craftKind: fw.vehicle === 'plane' ? 'plane' : 'quad',
-    startDatetime: null,
+    startDatetime: gpsStartDatetime(log, t0),
     headers,
     t0,
     duration,
@@ -163,6 +163,26 @@ export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName:
     },
     raw: { main: { names: ['time'], stride: 1, count: 0, values: new Int32Array(0), time: new Float64Array(0) }, gps: null },
   };
+}
+
+const GPS_EPOCH_MS = Date.UTC(1980, 0, 6);
+const GPS_LEAP_MS = 18_000; // GPS − UTC since 2017
+
+/** Wall-clock time of t0 from the first GPS fix carrying week + time-of-week */
+function gpsStartDatetime(log: DfLog, t0: number): string | null {
+  const g = log.messages.GPS;
+  if (!g) return null;
+  const week = field(g, 'GWk', 'Week');
+  // Old logs: GPS time-of-week is in TimeMS (boot time is in T)
+  const tow = g.num.GMS ?? (g.num.T ? g.num.TimeMS : null);
+  if (!week || !tow) return null;
+  for (let i = 0; i < g.count; i++) {
+    if (week[i] <= 0 || g.num.Status[i] < 3) continue;
+    if (g.instance && g.instance[i] !== 0) continue;
+    const ms = GPS_EPOCH_MS + week[i] * 604_800_000 + tow[i] - GPS_LEAP_MS - (g.timeUs[i] - t0) / 1000;
+    return new Date(Math.round(ms)).toISOString();
+  }
+  return null;
 }
 
 function buildTrack(log: DfLog, lo: number, hi: number, t0: number) {

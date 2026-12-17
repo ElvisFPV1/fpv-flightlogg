@@ -209,4 +209,41 @@ describe('flight: syntetisk 4.x', () => {
     expect(f.summary.mAhUsed!).toBeGreaterThan(90);
     expect(f.events.some((e) => e.kind === 'disarm')).toBe(true);
   });
+  test('startdato fra GPS-uke og -ms (minus 18 skuddsekunder)', () => {
+    const rows = [];
+    for (let t = 5; t <= 20; t++) rows.push([t * 1e6, 0, 3, 123456000 + (t - 5) * 1000, 2400, 14, 0.8, 59.9 + t * 1e-5, 10.75, 100, 5, 0, 0, 0, 1]);
+    const f = build(rows);
+    // f.t0 = første ATT = 1 s; GPS 5 s → 4 s før
+    expect(f.startDatetime).toBe('2026-01-05T10:17:14.000Z');
+  });
+});
+
+import { createDispatcher } from '../src/worker/dispatch';
+describe('worker-dispatch', () => {
+  test.runIf(has(AP))('åpner ArduPilot .bin uansett filnavn', () => {
+    const d = createDispatcher();
+    const r = d.open('LOG00012.BIN', load(AP));
+    expect(r.kind).toBe('ardupilot');
+    expect(r.entries.length).toBe(1);
+    expect(d.parse(0).gps!.count).toBe(909);
+    expect(d.open('omdøpt.txt', load(AP)).kind).toBe('ardupilot');
+  });
+  test.runIf(has('bf-4.2.9_gps_3flyturer_btfl_001.bbl'))('blackbox virker som før', () => {
+    const d = createDispatcher();
+    const r = d.open('btfl_001.bbl', load('bf-4.2.9_gps_3flyturer_btfl_001.bbl'));
+    expect(r.kind).toBe('blackbox');
+    expect(d.parse(0).firmwareType).toBe('betaflight');
+  });
+  test('ukjent fil gir feilmelding som nevner ArduPilot', () => {
+    const d = createDispatcher();
+    expect(() => d.open('tom.bin', new Uint8Array(1000))).toThrow(/ArduPilot/);
+  });
+});
+
+import { isSupportedLogName } from '../src/ui/fileTypes';
+describe('filvelger', () => {
+  test('godtar ArduPilot .bin og de gamle typene', () => {
+    for (const n of ['00000012.BIN', 'log.bin', 'btfl_001.bbl', 'LOG00004.TXT', 'a.BFL', 'x.csv']) expect(isSupportedLogName(n)).toBe(true);
+    expect(isSupportedLogName('bilde.jpg')).toBe(false);
+  });
 });
