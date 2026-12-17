@@ -1,0 +1,311 @@
+/**
+ * Builds a Flight from a decoded ArduPilot DataFlash log, so map, charts, timeline and
+ * export work exactly as for Betaflight/INAV. Main time base = ATT messages.
+ */
+import type { DfLog, DfMessages } from '../parser/ardupilot/dataflash';
+import type { LogIndexEntry } from '../parser/parser';
+import { apFirmware, EV, FAILSAFE_SUBSYS, modeName } from '../parser/ardupilot/meta';
+import { buildSummary, gpsSeries, type Flight, type FlightEvent, type GpsTrack, type Series, type SeriesGroup } from './flight';
+import { haversine, resample } from './math';
+
+const RESCUE_MODES = new Set(['RTL', 'SMART_RTL', 'QRTL']);
+
+/** Rows of a message inside [lo, hi], optionally only instance 0 */
+function rows(m: DfMessages | undefined, lo: number, hi: number, instanceZero = true): number[] {
+  if (!m) return [];
+  const out: number[] = [];
+  for (let i = 0; i < m.count; i++) {
+    const t = m.timeUs[i];
+    if (t < lo || t > hi) continue;
+    if (instanceZero && m.instance && m.instance[i] !== 0) continue;
+    out.push(i);
+  }
+  return out;
+}
+
+function field(m: DfMessages | undefined, ...names: string[]): Float64Array | null {
+  if (!m) return null;
+  for (const n of names) if (m.num[n]) return m.num[n];
+  return null;
+}
+
+export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName: string): Flight {
+  const M = log.messages;
+  const fw = apFirmware(log);
+  const lo = entry.tStartUs ?? 0;
+  const hi = entry.tEndUs ?? Infinity;
+  const warnings: string[] = [];
+  if (log.stats.corruptBytes > 0) warnings.push(`${log.stats.corruptBytes} ødelagte bytes ble hoppet over.`);
+  if (log.stats.truncated) warnings.push('Loggen slutter midt i en melding (avkuttet fil).');
+
+  // Main time base: ATT
+  const att = M.ATT;
+  const attRows = rows(att, lo, hi, false);
+  if (!att || attRows.length < 2) throw new Error('Loggen inneholder ingen attitude-data (ATT) i denne flyturen.');
+  const n = attRows.length;
+  const t0 = att.timeUs[attRows[0]];
+  const time = new Float64Array(n);
+  const roll = new Float32Array(n);
+  const pitch = new Float32Array(n);
+  const yaw = new Float32Array(n);
+  attRows.forEach((r, k) => {
+    time[k] = (att.timeUs[r] - t0) / 1e6;
+    roll[k] = att.num.Roll[r];
+    pitch[k] = att.num.Pitch[r];
+    yaw[k] = att.num.Yaw[r];
+  });
+  const duration = time[n - 1];
+  const rel = (us: number) => (us - t0) / 1e6;
+
+  const series: Series[] = [];
+  /** Add a series from message m resampled onto the main base */
+  const add = (key: string, label: string, unit: string, group: SeriesGroup, m: DfMessages | undefined, values: Float64Array | null, scale = 1, offset = 0, instanceZero = true) => {
+    if (!m || !values) return null;
+    const rs = rows(m, lo, hi, instanceZero);
+    if (rs.length === 0) return null;
+    const ts = rs.map((r) => rel(m.timeUs[r]));
+    const vs = rs.map((r) => values[r] * scale + offset);
+    const s: Series = { key, label, unit, group, base: 'main', values: resample(ts, vs, time) };
+    series.push(s);
+    return s;
+  };
+
+  // Throttle (%): 4.x CTUN.ThO 0..1, old CTUN.ThrOut 0..1000, else RCOU ch3 PWM
+  const ctun = M.CTUN;
+  const rcou = M.RCOU;
+  if (ctun?.num.ThO) add('throttle', 'Gass', '%', 'throttle', ctun, ctun.num.ThO, 100);
+  else if (ctun?.num.ThrOut) add('throttle', 'Gass', '%', 'throttle', ctun, ctun.num.ThrOut, 0.1);
+  else if (rcou) add('throttle', 'Gass', '%', 'throttle', rcou, field(rcou, 'C3', 'Ch3'), 0.1, -100);
+
+  // Battery
+  const bat = M.BAT ?? M.CURR;
+  const vbat = add('vbat', 'Batterispenning', 'V', 'battery', bat, field(bat, 'Volt'));
+  const current = add('current', 'Strøm', 'A', 'battery', bat, field(bat, 'Curr'));
+  const mahS = add('mah', 'Forbruk', 'mAh', 'battery', bat, field(bat, 'CurrTot'));
+  if (mahS) {
+    const base = mahS.values[0];
+    for (let i = 0; i < n; i++) mahS.values[i] -= base;
+  }
+
+  // Link
+  const rssi = M.RSSI;
+  add('rssi', 'RSSI', '%', 'link', rssi, field(rssi, 'RXRSSI'), 100);
+  add('lq', 'Linkkvalitet', '%', 'link', rssi, field(rssi, 'RXLQ'));
+
+  // Baro altitude relative to flight start
+  const baroSrc = ctun && field(ctun, 'BAlt', 'BarAlt') ? ctun : M.BARO;
+  const baro = add('baroAlt', 'Høyde (baro)', 'm', 'altitude', baroSrc, field(baroSrc, 'BAlt', 'BarAlt', 'Alt'));
+  if (baro) {
+    const b0 = baro.values[0];
+    for (let i = 0; i < n; i++) baro.values[i] -= b0;
+  }
+
+  // Motors (% of 1000..2000 µs), RC input
+  for (let c = 1; c <= 4; c++) add(`motor${c - 1}`, `Motor ${c}`, '%', 'motors', rcou, field(rcou, `C${c}`, `Ch${c}`), 0.1, -100);
+  const rcin = M.RCIN;
+  const rcNames = ['roll', 'pitch', 'gass', 'yaw'];
+  for (let c = 1; c <= 4; c++) add(`rc${c - 1}`, `RC ${rcNames[c - 1]}`, 'µs', 'rc', rcin, field(rcin, `C${c}`, `Ch${c}`));
+
+  // GPS
+  const { gps, home, gpsMessage, dropped } = buildTrack(log, lo, hi, t0);
+  if (dropped > 0) warnings.push(`${dropped} ugyldige GPS-punkter ble filtrert bort.`);
+  if (gps) series.push(...gpsSeries(gps));
+
+  series.push(
+    { key: 'roll', label: 'Roll', unit: '°', group: 'attitude', base: 'main', values: roll },
+    { key: 'pitch', label: 'Pitch', unit: '°', group: 'attitude', base: 'main', values: pitch },
+  );
+
+  const events = buildEvents(log, fw.vehicle, lo, hi, rel, duration);
+  const headers: Record<string, string> = {};
+  const parm = M.PARM;
+  if (parm) for (let i = 0; i < parm.count; i++) headers[parm.str.Name[i]] = String(parm.num.Value[i]);
+
+  const summary = buildSummary({
+    time,
+    duration,
+    gps,
+    vbat: vbat?.values ?? null,
+    current: current?.values ?? null,
+    mAh: mahS?.values ?? null,
+    headers,
+  });
+
+  return {
+    id: `${fileName}#${entry.index}`,
+    fileName,
+    logIndex: entry.index,
+    firmwareType: 'ardupilot',
+    firmwareVersion: fw.version,
+    firmwareRevision: fw.revision,
+    craftName: fw.frame ?? '',
+    craftKind: fw.vehicle === 'plane' ? 'plane' : 'quad',
+    startDatetime: null,
+    headers,
+    t0,
+    duration,
+    time,
+    series,
+    gps,
+    gpsMessage,
+    home,
+    attitude: { roll, pitch, yaw, source: 'logged' },
+    events,
+    summary,
+    warnings,
+    stats: {
+      corruptFrames: log.stats.corruptBytes,
+      validMainFrames: n,
+      desyncFrames: 0,
+      totalBytes: log.stats.totalBytes,
+      truncated: log.stats.truncated,
+      corruptAt: [],
+    },
+    raw: { main: { names: ['time'], stride: 1, count: 0, values: new Int32Array(0), time: new Float64Array(0) }, gps: null },
+  };
+}
+
+function buildTrack(log: DfLog, lo: number, hi: number, t0: number) {
+  const g = log.messages.GPS;
+  if (!g || g.count === 0) {
+    return { gps: null, home: null, dropped: 0, gpsMessage: 'Loggen inneholder ingen GPS-meldinger. Koble til GPS og sjekk at GPS logges (LOG_BITMASK).' };
+  }
+  const keep: number[] = [];
+  let dropped = 0;
+  let anyRow = false;
+  let lastT = -Infinity;
+  let lastLat = NaN;
+  let lastLon = NaN;
+  for (let i = 0; i < g.count; i++) {
+    const t = g.timeUs[i];
+    if (t < lo || t > hi) continue;
+    if (g.instance && g.instance[i] !== 0) continue;
+    anyRow = true;
+    const la = g.num.Lat[i];
+    const lon = g.num.Lng[i];
+    const valid = g.num.Status[i] >= 3 && Math.abs(la) <= 90 && Math.abs(lon) <= 180 && !(la === 0 && lon === 0) && t >= lastT;
+    let jumpOk = true;
+    if (valid && Number.isFinite(lastLat)) {
+      const dt = Math.max((t - lastT) / 1e6, 0.05);
+      jumpOk = haversine(lastLat, lastLon, la, lon) / dt < 150;
+    }
+    if (valid && jumpOk) {
+      keep.push(i);
+      lastT = t;
+      lastLat = la;
+      lastLon = lon;
+    } else if (valid) dropped++;
+  }
+  if (keep.length < 2) {
+    return {
+      gps: null,
+      home: null,
+      dropped: 0,
+      gpsMessage: anyRow
+        ? 'GPS-en hadde ikke 3D-fix i denne flyturen, så flyruta kan ikke vises. Vent på fix før arming.'
+        : 'Ingen GPS-data i denne delen av loggen.',
+    };
+  }
+  const k = keep.length;
+  const track: GpsTrack = {
+    count: k,
+    t: new Float64Array(k),
+    lat: new Float64Array(k),
+    lon: new Float64Array(k),
+    altMsl: new Float32Array(k),
+    altRel: new Float32Array(k),
+    speed: new Float32Array(k),
+    course: new Float32Array(k),
+    numSat: new Float32Array(k),
+    distHome: new Float32Array(k),
+  };
+  keep.forEach((i, j) => {
+    track.t[j] = Math.max(0, (g.timeUs[i] - t0) / 1e6);
+    track.lat[j] = g.num.Lat[i];
+    track.lon[j] = g.num.Lng[i];
+    track.altMsl[j] = g.num.Alt[i];
+    track.speed[j] = g.num.Spd?.[i] ?? 0;
+    track.course[j] = g.num.GCrs?.[i] ?? 0;
+    track.numSat[j] = g.num.NSats?.[i] ?? 0;
+  });
+
+  const home = findHome(log, lo, hi, track, t0);
+  for (let j = 0; j < k; j++) {
+    track.altRel[j] = track.altMsl[j] - home.altMsl;
+    track.distHome[j] = haversine(home.lat, home.lon, track.lat[j], track.lon[j]);
+  }
+  return { gps: track, home, dropped, gpsMessage: null };
+}
+
+/** ORGN (4.x, type 0 = EKF origin / 1 = home) or else first valid fix at/after arm */
+function findHome(log: DfLog, lo: number, hi: number, track: GpsTrack, t0: number): NonNullable<Flight['home']> {
+  const orgn = log.messages.ORGN;
+  if (orgn && orgn.count > 0) {
+    let pick = -1;
+    for (let i = 0; i < orgn.count; i++) {
+      if (orgn.timeUs[i] > hi) break;
+      const type = orgn.num.Type?.[i] ?? 0;
+      if (orgn.num.Lat[i] === 0 && orgn.num.Lng[i] === 0) continue;
+      if (type === 1 || pick < 0) pick = i;
+    }
+    if (pick >= 0) return { lat: orgn.num.Lat[pick], lon: orgn.num.Lng[pick], altMsl: orgn.num.Alt[pick] };
+  }
+  const ev = log.messages.EV;
+  let armUs = lo;
+  if (ev) {
+    for (let i = 0; i < ev.count; i++) {
+      if (ev.num.Id[i] === EV.ARMED && ev.timeUs[i] >= lo && ev.timeUs[i] <= hi) {
+        armUs = ev.timeUs[i];
+        break;
+      }
+    }
+  }
+  const armT = (armUs - t0) / 1e6;
+  let j = 0;
+  while (j < track.count - 1 && track.t[j] < armT) j++;
+  return { lat: track.lat[j], lon: track.lon[j], altMsl: track.altMsl[j] };
+}
+
+function buildEvents(log: DfLog, vehicle: ReturnType<typeof apFirmware>['vehicle'], lo: number, hi: number, rel: (us: number) => number, duration: number): FlightEvent[] {
+  const events: FlightEvent[] = [];
+  const clamp = (t: number) => Math.min(duration, Math.max(0, t));
+  const inWin = (t: number) => t >= lo && t <= hi;
+  let disarmed = false;
+  const ev = log.messages.EV;
+  if (ev) {
+    for (let i = 0; i < ev.count; i++) {
+      const t = ev.timeUs[i];
+      if (!inWin(t)) continue;
+      const id = ev.num.Id[i];
+      if (id === EV.ARMED) events.push({ t: clamp(rel(t)), kind: 'arm', label: 'Arm' });
+      else if (id === EV.DISARMED) {
+        events.push({ t: clamp(rel(t)), kind: 'disarm', label: 'Disarm' });
+        disarmed = true;
+      }
+    }
+  }
+  const mode = log.messages.MODE;
+  if (mode) {
+    for (let i = 0; i < mode.count; i++) {
+      const t = mode.timeUs[i];
+      if (!inWin(t)) continue;
+      const num = mode.num.ModeNum?.[i] ?? mode.num.Mode[i];
+      const name = modeName(vehicle, num);
+      events.push({ t: clamp(rel(t)), kind: RESCUE_MODES.has(name) ? 'rescue' : 'mode', label: name });
+    }
+  }
+  const err = log.messages.ERR;
+  if (err) {
+    for (let i = 0; i < err.count; i++) {
+      const t = err.timeUs[i];
+      if (!inWin(t)) continue;
+      const sub = FAILSAFE_SUBSYS[err.num.Subsys[i]];
+      if (!sub) continue;
+      const on = err.num.ECode[i] !== 0;
+      events.push({ t: clamp(rel(t)), kind: on ? 'failsafe' : 'failsafe-end', label: on ? `Failsafe: ${sub}` : `Failsafe slutt: ${sub}` });
+    }
+  }
+  if (!disarmed) events.push({ t: duration, kind: 'end', label: 'Loggslutt' });
+  events.sort((a, b) => a.t - b.t);
+  return events;
+}

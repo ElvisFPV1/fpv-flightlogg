@@ -3,6 +3,8 @@ import { readFileSync, existsSync } from 'node:fs';
 import { decodeDataflash, isDataflash } from '../src/parser/ardupilot/dataflash';
 import { modernHeader, T } from './helpers/dfwriter';
 import { apFirmware, indexArdupilot, modeName } from '../src/parser/ardupilot/meta';
+import { buildArdupilotFlight } from '../src/model/ardupilotFlight';
+import { findSeries } from '../src/model/sample';
 
 const DIR = new URL('../../testlogger/', import.meta.url);
 const load = (f: string) => new Uint8Array(readFileSync(new URL(f, DIR)));
@@ -128,5 +130,83 @@ describe('meta: modusnavn og oppdeling', () => {
     expect(e.length).toBe(1);
     expect(e[0].tStartUs).toBe(0);
     expect(e[0].tEndUs).toBe(100e6);
+  });
+});
+
+describe.runIf(has(AP))('flight: ArduCopter 3.3', () => {
+  const data = load(AP);
+  const log = decodeDataflash(data);
+  const entry = indexArdupilot(log, data.length)[0];
+  const f = buildArdupilotFlight(log, entry, AP);
+  test('grunndata', () => {
+    expect(f.firmwareType).toBe('ardupilot');
+    expect(f.craftKind).toBe('quad');
+    expect(f.attitude.source).toBe('logged');
+    expect(f.attitude.roll.length).toBe(f.time.length);
+    for (let i = 1; i < f.time.length; i++) if (f.time[i] < f.time[i - 1]) throw new Error('tid går baklengs');
+    expect(f.time[0]).toBe(0);
+  });
+  test('GPS-spor og hjem', () => {
+    const g = f.gps!;
+    expect(g.count).toBe(909); // alle GPS med fix i flyturvinduet (arm − 2 s → slutt)
+    for (let k = 0; k < g.count; k++) {
+      expect(Math.abs(g.lat[k] - -35.364)).toBeLessThan(0.05);
+      expect(Math.abs(g.lon[k] - 149.165)).toBeLessThan(0.05);
+    }
+    expect(f.home!.lat).toBeCloseTo(-35.3623738, 6);
+    expect(f.home!.lon).toBeCloseTo(149.1658453, 6);
+    expect(f.home!.altMsl).toBeCloseTo(590.82, 1);
+    expect(f.summary.maxAltRel!).toBeGreaterThan(9);
+    expect(f.summary.maxAltRel!).toBeLessThan(13);
+    expect(findSeries(f, 'gpsSpeed')).toBeTruthy();
+  });
+  test('batteri, gass og hendelser', () => {
+    expect(findSeries(f, 'vbat')!.values[0]).toBeCloseTo(16.5, 0);
+    expect(findSeries(f, 'throttle')).toBeTruthy();
+    expect(findSeries(f, 'baroAlt')).toBeTruthy();
+    expect(f.events.some((e) => e.kind === 'arm')).toBe(true);
+    expect(f.events.some((e) => e.kind === 'mode' && e.label === 'LOITER')).toBe(true);
+  });
+});
+
+describe('flight: syntetisk 4.x', () => {
+  const build = (gpsRows: (number[])[]) => {
+    const w = modernHeader();
+    w.msg(T.EV, [1e6, 10]);
+    for (let t = 1; t <= 20; t++) {
+      w.msg(T.ATT, [t * 1e6, 0, 5, 0, -3, 0, 90, 0, 0, 0]);
+      w.msg(T.BAT, [t * 1e6, 0, 16.8 - t * 0.01, 16.8, 10, t * 5, 0, 25, 0, 90]);
+      w.msg(T.CTUN, [t * 1e6, 0.4, 0, 0.5, 0.4, 10, 10, 10, 0, 0, 0, 0]);
+      w.msg(T.RSSI, [t * 1e6, 0.8, 95]);
+    }
+    for (const r of gpsRows) w.msg(T.GPS, r);
+    w.msg(T.EV, [20e6, 11]);
+    const log = decodeDataflash(w.bytes());
+    return buildArdupilotFlight(log, indexArdupilot(log, 1)[0], 'syntetisk.bin');
+  };
+  test('uten fix: ingen rute, tydelig melding, resten finnes', () => {
+    const rows = [];
+    for (let t = 1; t <= 20; t++) rows.push([t * 1e6, 0, 1, 0, 0, 3, 9, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const f = build(rows);
+    expect(f.gps).toBeNull();
+    expect(f.gpsMessage).toMatch(/fix/i);
+    expect(findSeries(f, 'vbat')).toBeTruthy();
+  });
+  test('følger GPS instans 0, enheter fra 4.x', () => {
+    const rows = [];
+    for (let t = 1; t <= 20; t++) {
+      rows.push([t * 1e6, 0, 3, 0, 0, 14, 0.8, 59.9 + t * 1e-5, 10.75, 100 + t, 5, 0, 0, 0, 1]);
+      rows.push([t * 1e6, 1, 3, 0, 0, 14, 0.8, 61.0, 12.0, 300, 5, 0, 0, 0, 1]);
+    }
+    const f = build(rows);
+    const g = f.gps!;
+    expect(g.count).toBe(20);
+    for (let k = 0; k < g.count; k++) expect(g.lat[k]).toBeLessThan(60);
+    expect(findSeries(f, 'throttle')!.values[0]).toBeCloseTo(50, 1);
+    expect(findSeries(f, 'rssi')!.values[0]).toBeCloseTo(80, 1);
+    expect(f.attitude.yaw[0]).toBeCloseTo(90, 1);
+    expect(f.attitude.pitch[0]).toBeCloseTo(-3, 1);
+    expect(f.summary.mAhUsed!).toBeGreaterThan(90);
+    expect(f.events.some((e) => e.kind === 'disarm')).toBe(true);
   });
 });

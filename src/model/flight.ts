@@ -290,13 +290,7 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
       gps = built.track;
       home = built.home;
       if (built.dropped > 0) warnings.push(`${built.dropped} ugyldige GPS-punkter ble filtrert bort.`);
-      series.push(
-        { key: 'gpsSpeed', label: 'Fart (GPS)', unit: 'km/t', group: 'speed', base: 'gps', values: scaleF32(gps.speed, 3.6) },
-        { key: 'gpsAltRel', label: 'Høyde over hjem (GPS)', unit: 'm', group: 'altitude', base: 'gps', values: gps.altRel },
-        { key: 'gpsAltMsl', label: 'Høyde GPS (moh.)', unit: 'm', group: 'altitude', base: 'gps', values: gps.altMsl },
-        { key: 'gpsSats', label: 'Satellitter', unit: '', group: 'gps', base: 'gps', values: gps.numSat },
-        { key: 'gpsDist', label: 'Avstand fra hjem', unit: 'm', group: 'gps', base: 'gps', values: gps.distHome },
-      );
+      series.push(...gpsSeries(gps));
     }
   }
 
@@ -337,6 +331,17 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
     stats: parsed.stats,
     raw: { main, gps: gpsRaw },
   };
+}
+
+/** The standard GPS-based series (same keys for every firmware) */
+export function gpsSeries(gps: GpsTrack): Series[] {
+  return [
+    { key: 'gpsSpeed', label: 'Fart (GPS)', unit: 'km/t', group: 'speed', base: 'gps', values: scaleF32(gps.speed, 3.6) },
+    { key: 'gpsAltRel', label: 'Høyde over hjem (GPS)', unit: 'm', group: 'altitude', base: 'gps', values: gps.altRel },
+    { key: 'gpsAltMsl', label: 'Høyde GPS (moh.)', unit: 'm', group: 'altitude', base: 'gps', values: gps.altMsl },
+    { key: 'gpsSats', label: 'Satellitter', unit: '', group: 'gps', base: 'gps', values: gps.numSat },
+    { key: 'gpsDist', label: 'Avstand fra hjem', unit: 'm', group: 'gps', base: 'gps', values: gps.distHome },
+  ];
 }
 
 function scaleF32(a: Float32Array, k: number) {
@@ -607,7 +612,7 @@ function buildEvents(parsed: ParsedLog, t0: number, duration: number): FlightEve
   return events;
 }
 
-function buildSummary(p: {
+export function buildSummary(p: {
   time: Float64Array;
   duration: number;
   gps: GpsTrack | null;
