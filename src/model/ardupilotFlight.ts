@@ -10,6 +10,11 @@ import { haversine, resample } from './math';
 
 const RESCUE_MODES = new Set(['RTL', 'SMART_RTL', 'QRTL']);
 
+/** Message types the builder reads; the decoder can skip everything else */
+export const AP_MESSAGES: ReadonlySet<string> = new Set([
+  'MSG', 'PARM', 'ATT', 'GPS', 'ORGN', 'BAT', 'CURR', 'CTUN', 'BARO', 'RCOU', 'RCIN', 'RSSI', 'EV', 'MODE', 'ERR', 'FMTU',
+]);
+
 /** Rows of a message inside [lo, hi], optionally only instance 0 */
 function rows(m: DfMessages | undefined, lo: number, hi: number, instanceZero = true): number[] {
   if (!m) return [];
@@ -73,7 +78,8 @@ export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName:
   // Throttle (%): 4.x CTUN.ThO 0..1, old CTUN.ThrOut 0..1000, else RCOU ch3 PWM
   const ctun = M.CTUN;
   const rcou = M.RCOU;
-  if (ctun?.num.ThO) add('throttle', 'Gass', '%', 'throttle', ctun, ctun.num.ThO, 100);
+  // Copter logs ThO as 0..1; Plane logs the scaled servo output, already in percent
+  if (ctun?.num.ThO) add('throttle', 'Gass', '%', 'throttle', ctun, ctun.num.ThO, fw.vehicle === 'plane' ? 1 : 100);
   else if (ctun?.num.ThrOut) add('throttle', 'Gass', '%', 'throttle', ctun, ctun.num.ThrOut, 0.1);
   else if (rcou) add('throttle', 'Gass', '%', 'throttle', rcou, field(rcou, 'C3', 'Ch3'), 0.1, -100);
 

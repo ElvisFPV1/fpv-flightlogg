@@ -39,6 +39,8 @@ export interface DfLog {
 export class DataflashError extends Error {}
 
 interface Fmt {
+  /** Identity of this layout (a type id can be redefined later in a file) */
+  key: string;
   type: number;
   name: string;
   length: number;
@@ -76,7 +78,7 @@ function readFmt(data: Uint8Array, p: number): Fmt | null {
     size += s;
   }
   if (size !== length || fields.length !== format.length || !name) return null;
-  return { type, name, length, format, fields, offsets };
+  return { key: `${type}|${name}|${format}|${labels}`, type, name, length, format, fields, offsets };
 }
 
 function readNum(dv: DataView, o: number, c: string): number {
@@ -109,7 +111,12 @@ function walk(data: Uint8Array, fmts: Map<number, Fmt>, onMsg: (f: Fmt, p: numbe
   let corruptBytes = 0;
   let truncated = false;
   const n = data.length;
+  // Flash-chip and MAVLink downloads can end in 0xFF/0x00 padding: not corruption
+  let padFrom = n;
+  const padByte = data[n - 1];
+  if (padByte === 0xff || padByte === 0x00) while (padFrom > 0 && data[padFrom - 1] === padByte) padFrom--;
   while (p + 3 <= n) {
+    if (p >= padFrom) break;
     if (data[p] !== HEAD1 || data[p + 1] !== HEAD2) {
       p++;
       corruptBytes++;
@@ -148,7 +155,7 @@ function walk(data: Uint8Array, fmts: Map<number, Fmt>, onMsg: (f: Fmt, p: numbe
     }
     // A valid message is followed by another header (or end of file)
     const next = p + f.length;
-    if (next + 2 <= n && (data[next] !== HEAD1 || data[next + 1] !== HEAD2)) {
+    if (next + 2 <= n && next < padFrom && (data[next] !== HEAD1 || data[next + 1] !== HEAD2)) {
       p++;
       corruptBytes++;
       continue;
@@ -156,23 +163,29 @@ function walk(data: Uint8Array, fmts: Map<number, Fmt>, onMsg: (f: Fmt, p: numbe
     onMsg(f, p);
     p = next;
   }
-  if (p < n && !truncated && n - p < 3) truncated = true;
+  if (p < padFrom && !truncated && n - p < 3) truncated = true;
   return { corruptBytes, truncated };
 }
 
-const FMT_SELF: Fmt = { type: FMT_TYPE, name: 'FMT', length: 89, format: 'BBnNZ', fields: ['Type', 'Length', 'Name', 'Format', 'Columns'], offsets: [3, 4, 5, 9, 25] };
+const FMT_SELF: Fmt = { key: 'FMT', type: FMT_TYPE, name: 'FMT', length: 89, format: 'BBnNZ', fields: ['Type', 'Length', 'Name', 'Format', 'Columns'], offsets: [3, 4, 5, 9, 25] };
 
-export function decodeDataflash(data: Uint8Array): DfLog {
+export interface DecodeOptions {
+  /** Only decode these message names (all are still walked and validated). Default: all. */
+  only?: ReadonlySet<string>;
+}
+
+export function decodeDataflash(data: Uint8Array, options: DecodeOptions = {}): DfLog {
+  const only = options.only;
   if (!isDataflash(data)) throw new DataflashError('Fila er ikke en ArduPilot DataFlash-logg (.bin).');
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
 
   // Pass 1: formats, counts, and FMTU instance fields
-  const counts = new Map<number, number>();
+  const counts = new Map<string, number>();
   const fmts1 = new Map<number, Fmt>([[FMT_TYPE, FMT_SELF]]);
   const instanceField = new Map<number, number>(); // type -> field index
   let fmtuType = -1;
   walk(data, fmts1, (f, p) => {
-    counts.set(f.type, (counts.get(f.type) ?? 0) + 1);
+    counts.set(f.key, (counts.get(f.key) ?? 0) + 1);
     if (f.type === FMT_TYPE && cstr(data, p + 5, 4) === 'FMTU') fmtuType = data[p + 3];
     if (f.type === fmtuType) {
       const iType = f.fields.indexOf('FmtType');
@@ -188,28 +201,36 @@ export function decodeDataflash(data: Uint8Array): DfLog {
 
   // Allocate per type (keyed by name; later FMT with same name replaces earlier)
   const fmts = new Map<number, Fmt>([[FMT_TYPE, FMT_SELF]]);
-  const out = new Map<number, DfMessages>();
-  const fill = new Map<number, number>();
+  const out = new Map<string, DfMessages>();
   const ensure = (f: Fmt): DfMessages => {
-    let m = out.get(f.type);
+    let m = out.get(f.key);
     if (m) return m;
-    const cap = counts.get(f.type) ?? 0;
+    const cap = counts.get(f.key) ?? 0;
     m = { name: f.name, fields: f.fields, count: 0, timeUs: new Float64Array(cap), num: {}, str: {} };
     f.format.split('').forEach((c, i) => {
       if (STRING_TYPES.has(c)) m!.str[f.fields[i]] = new Array(cap);
       else if (c !== 'a') m!.num[f.fields[i]] = new Float64Array(cap);
     });
-    if (instanceField.has(f.type)) m.instance = new Uint8Array(cap);
-    out.set(f.type, m);
-    fill.set(f.type, 0);
+    const iField = instanceField.get(f.type);
+    if (iField !== undefined && iField < f.fields.length) m.instance = new Uint8Array(cap);
+    out.set(f.key, m);
     return m;
   };
 
   let lastTime = 0;
   const stats = walk(data, fmts, (f, p) => {
+    if (only && !only.has(f.name)) {
+      // Still track time so later untimed messages inherit the right timestamp
+      const iT = f.fields.indexOf('TimeUS');
+      if (iT >= 0) {
+        const v = readNum(dv, p + f.offsets[iT], f.format[iT]);
+        if (v > 0) lastTime = v;
+      }
+      return;
+    }
     const m = ensure(f);
     const k = m.count;
-    if (k >= m.timeUs.length) return; // FMT redefinition with a different layout; ignore extras
+    if (k >= m.timeUs.length) return;
     const legacy = LEGACY_SCALE[f.name];
     let t = NaN;
     let tMs = NaN;
@@ -246,6 +267,7 @@ export function decodeDataflash(data: Uint8Array): DfLog {
       for (const key of Object.keys(m.str)) m.str[key] = m.str[key].slice(0, m.count);
       if (m.instance) m.instance = m.instance.slice(0, m.count);
     }
+    // Several layouts with the same name (redefinitions): keep the one with most rows
     if (!messages[m.name] || messages[m.name].count < m.count) messages[m.name] = m;
   }
   return { messages, stats: { totalBytes: data.length, ...stats } };

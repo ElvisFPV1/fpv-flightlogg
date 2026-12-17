@@ -7,7 +7,7 @@ import { buildFlight, type Flight } from '../model/flight';
 import { parseCsvLog } from '../parser/csv';
 import { decodeDataflash, isDataflash, type DfLog } from '../parser/ardupilot/dataflash';
 import { indexArdupilot } from '../parser/ardupilot/meta';
-import { buildArdupilotFlight } from '../model/ardupilotFlight';
+import { AP_MESSAGES, buildArdupilotFlight } from '../model/ardupilotFlight';
 
 export type FileKind = 'blackbox' | 'csv' | 'ardupilot';
 
@@ -30,8 +30,9 @@ export function createDispatcher() {
       df = null;
       if (isDataflash(bytes)) {
         kind = 'ardupilot';
-        df = decodeDataflash(bytes);
+        df = decodeDataflash(bytes, { only: AP_MESSAGES });
         entries = indexArdupilot(df, bytes.length);
+        data = null; // the decoded columns are all we need; free the file
       } else if (/\.csv$/i.test(name)) {
         kind = 'csv';
         csvFlight = parseCsvLog(new TextDecoder().decode(bytes), name);
@@ -45,10 +46,10 @@ export function createDispatcher() {
     },
     parse(index: number): Flight {
       if (csvFlight) return csvFlight;
-      if (!data) throw new Error('Ingen fil er åpnet');
       const entry = entries[index];
-      if (!entry) throw new Error('Ugyldig loggnummer');
+      if (!entry && (df || data)) throw new Error('Ugyldig loggnummer');
       if (df) return buildArdupilotFlight(df, entry, fileName);
+      if (!data) throw new Error('Ingen fil er åpnet');
       return buildFlight(parseLog(data, entry), entry, fileName);
     },
     /** CSV flights are cached and re-sent, so they must be copied, not transferred */

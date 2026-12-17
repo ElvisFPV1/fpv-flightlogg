@@ -247,3 +247,48 @@ describe('filvelger', () => {
     expect(isSupportedLogName('bilde.jpg')).toBe(false);
   });
 });
+
+import { DfWriter } from './helpers/dfwriter';
+import { AP_MESSAGES } from '../src/model/ardupilotFlight';
+describe('gjennomgangsfunn', () => {
+  test('Plane: CTUN.ThO er allerede prosent', () => {
+    const w = new DfWriter();
+    w.fmt(130, 'MSG', 'QZ', ['TimeUS', 'Message'])
+      .fmt(132, 'ATT', 'QccccCCCCB', ['TimeUS', 'DesRoll', 'Roll', 'DesPitch', 'Pitch', 'DesYaw', 'Yaw', 'ErrRP', 'ErrYaw', 'AEKF'])
+      .fmt(138, 'CTUN', 'QccccffffBfi', ['TimeUS', 'NavRoll', 'Roll', 'NavPitch', 'Pitch', 'ThO', 'RdrOut', 'ThD', 'As', 'AsT', 'SAs', 'E2T']);
+    w.msg(130, [0, 'ArduPlane V4.5.7 (abcdef12)']);
+    for (let t = 1; t <= 5; t++) {
+      w.msg(132, [t * 1e6, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      w.msg(138, [t * 1e6, 0, 0, 0, 0, 50, 0, 0, 15, 15, 0, 0]);
+    }
+    const log = decodeDataflash(w.bytes());
+    const f = buildArdupilotFlight(log, indexArdupilot(log, 1)[0], 'fly.bin');
+    expect(f.craftKind).toBe('plane');
+    expect(findSeries(f, 'throttle')!.values[0]).toBeCloseTo(50, 1);
+  });
+  test('omdefinert FMT-type krasjer ikke', () => {
+    const w = new DfWriter();
+    w.fmt(150, 'XXX', 'QB', ['TimeUS', 'A']).msg(150, [1, 7]);
+    w.fmt(150, 'YYY', 'QH', ['TimeUS', 'B']).msg(150, [2, 9]).msg(150, [3, 10]);
+    const log = decodeDataflash(w.bytes());
+    expect(log.messages.XXX.num.A[0]).toBe(7);
+    expect(Array.from(log.messages.YYY.num.B)).toEqual([9, 10]);
+  });
+  test.runIf(has(AP))('dekoder bare meldingene appen trenger når det bes om', () => {
+    const log = decodeDataflash(load(AP), { only: AP_MESSAGES });
+    expect(log.messages.IMU).toBeUndefined();
+    expect(log.messages.ATT.count).toBe(2383);
+    expect(log.messages.GPS.count).toBe(1199);
+  });
+  test('utfylling (0xFF) på slutten er ikke korrupsjon', () => {
+    const w = modernHeader();
+    for (let t = 1; t <= 10; t++) w.msg(T.ATT, [t * 1e6, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const b = w.bytes();
+    const padded = new Uint8Array(b.length + 4096).fill(0xff);
+    padded.set(b);
+    const log = decodeDataflash(padded);
+    expect(log.messages.ATT.count).toBe(10);
+    expect(log.stats.corruptBytes).toBe(0);
+    expect(log.stats.truncated).toBe(false);
+  });
+});
