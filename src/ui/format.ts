@@ -36,5 +36,6 @@ export const FW_NAMES: Record<string, string> = {
   emuflight: 'EmuFlight',
   rotorflight: 'Rotorflight',
   cleanflight: 'Cleanflight',
+  ardupilot: 'ArduPilot',
   unknown: 'Ukjent',
 };

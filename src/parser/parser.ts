@@ -52,7 +52,7 @@ export const EVENT = {
   LOG_END: 255,
 } as const;
 
-export type FirmwareType = 'betaflight' | 'inav' | 'emuflight' | 'rotorflight' | 'cleanflight' | 'unknown';
+export type FirmwareType = 'betaflight' | 'inav' | 'emuflight' | 'rotorflight' | 'cleanflight' | 'ardupilot' | 'unknown';
 
 export interface FrameDef {
   names: string[];
@@ -109,6 +109,10 @@ export interface LogIndexEntry {
   craftName: string;
   logStartDatetime: string | null;
   hasGpsFields: boolean;
+  /** ArduPilot only: flight window on the log clock (µs) and vehicle type */
+  tStartUs?: number;
+  tEndUs?: number;
+  vehicle?: 'copter' | 'plane' | 'rover' | 'heli' | 'sub' | 'unknown';
 }
 
 /** Find all logs in a file (a .bbl can contain several). */
