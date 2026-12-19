@@ -82,7 +82,7 @@ export default function App() {
         <input
           ref={inputRef}
           type="file"
-          accept=".bbl,.bfl,.txt,.csv,.bin,.BBL,.BFL,.TXT,.CSV,.BIN"
+          accept=".bbl,.bfl,.txt,.csv,.bin,.tlog,.BBL,.BFL,.TXT,.CSV,.BIN,.TLOG"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -164,7 +164,7 @@ function Landing({ onOpen }: { onOpen: () => void }) {
         </div>
         <dl className="landing-facts">
           <dt>Filer</dt>
-          <dd>.bbl, .bfl og .txt fra Betaflight/INAV, .bin fra ArduPilot, eller CSV fra Blackbox Explorer</dd>
+          <dd>.bbl, .bfl og .txt fra Betaflight/INAV, .bin og .tlog fra ArduPilot, eller CSV fra Blackbox Explorer</dd>
           <dt>Personvern</dt>
           <dd>Loggen leses i nettleseren din og lastes aldri opp.</dd>
           <dt>Uten GPS</dt>

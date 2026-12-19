@@ -1,6 +1,6 @@
 /**
  * Pure open/parse logic behind the parse worker: picks the reader from file content
- * (ArduPilot DataFlash, Blackbox Explorer CSV, or Betaflight/INAV blackbox).
+ * (ArduPilot DataFlash, MAVLink .tlog, Blackbox Explorer CSV, or Betaflight/INAV blackbox).
  */
 import { indexLogs, parseLog, type LogIndexEntry } from '../parser/parser';
 import { buildFlight, type Flight } from '../model/flight';
@@ -8,11 +8,12 @@ import { parseCsvLog } from '../parser/csv';
 import { decodeDataflash, isDataflash, type DfLog } from '../parser/ardupilot/dataflash';
 import { indexArdupilot } from '../parser/ardupilot/meta';
 import { AP_MESSAGES, buildArdupilotFlight } from '../model/ardupilotFlight';
+import { decodeTlog, isTlog } from '../parser/mavlink/tlog';
 
 export type FileKind = 'blackbox' | 'csv' | 'ardupilot';
 
 export const NO_LOG_MESSAGE =
-  'Fant ingen logg i fila. Støttet: .bbl/.bfl/.txt fra Betaflight eller INAV (med "H Product:Blackbox flight data recorder"-header), CSV fra Blackbox Explorer, og ArduPilot .bin (DataFlash).';
+  'Fant ingen logg i fila. Støttet: .bbl/.bfl/.txt fra Betaflight eller INAV (med "H Product:Blackbox flight data recorder"-header), CSV fra Blackbox Explorer, ArduPilot .bin (DataFlash) og MAVLink-telemetrilogg (.tlog).';
 
 export function createDispatcher() {
   let data: Uint8Array | null = null;
@@ -21,6 +22,7 @@ export function createDispatcher() {
   let kind: FileKind = 'blackbox';
   let csvFlight: Flight | null = null;
   let df: DfLog | null = null;
+  let tlog = false;
 
   return {
     open(name: string, bytes: Uint8Array): { entries: LogIndexEntry[]; kind: FileKind } {
@@ -28,11 +30,19 @@ export function createDispatcher() {
       fileName = name;
       csvFlight = null;
       df = null;
+      tlog = false;
       if (isDataflash(bytes)) {
         kind = 'ardupilot';
         df = decodeDataflash(bytes, { only: AP_MESSAGES });
         entries = indexArdupilot(df, bytes.length);
         data = null; // the decoded columns are all we need; free the file
+      } else if (isTlog(bytes)) {
+        kind = 'ardupilot';
+        tlog = true;
+        df = decodeTlog(bytes);
+        entries = df.messages.ATT ? indexArdupilot(df, bytes.length) : [];
+        for (const e of entries) e.logStartDatetime = e.tStartUs ? new Date(e.tStartUs / 1000).toISOString() : null;
+        data = null;
       } else if (/\.csv$/i.test(name)) {
         kind = 'csv';
         csvFlight = parseCsvLog(new TextDecoder().decode(bytes), name);
@@ -48,7 +58,12 @@ export function createDispatcher() {
       if (csvFlight) return csvFlight;
       const entry = entries[index];
       if (!entry && (df || data)) throw new Error('Ugyldig loggnummer');
-      if (df) return buildArdupilotFlight(df, entry, fileName);
+      if (df) {
+        const f = buildArdupilotFlight(df, entry, fileName);
+        // .tlog times are wall-clock receive times (µs since 1970)
+        if (tlog && !f.startDatetime) f.startDatetime = new Date(f.t0 / 1000).toISOString();
+        return f;
+      }
       if (!data) throw new Error('Ingen fil er åpnet');
       return buildFlight(parseLog(data, entry), entry, fileName);
     },

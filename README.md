@@ -1,6 +1,6 @@
 # FPV Flightlogg
 
-Nettapp som analyserer blackbox-logger fra FPV-droner med **Betaflight** og **INAV**, og DataFlash-logger (.bin) fra **ArduPilot**. Flyruta vises i et 3D-kart med avspilling, og du får grafer og eksport. Alt kjører lokalt i nettleseren, og loggfiler lastes aldri opp noe sted.
+Nettapp som analyserer blackbox-logger fra FPV-droner med **Betaflight** og **INAV**, og DataFlash-logger (.bin) og telemetrilogger (.tlog) fra **ArduPilot**. Flyruta vises i et 3D-kart med avspilling, og du får grafer og eksport. Alt kjører lokalt i nettleseren, og loggfiler lastes aldri opp noe sted.
 
 **Åpne appen:** <https://elvisfpv1.github.io/fpv-flightlogg/>
 
@@ -74,7 +74,8 @@ Enhetene er verifisert mot testloggene. GPS-høyden stemmer med baroen (korrelas
 
 ## Kjente begrensninger
 
-- ArduPilot `.bin`: posisjon, attitude (ATT), batteri (BAT/CURR), gass (CTUN/RCOU), RSSI, flymodus, arm/disarm og failsafe (ERR). Én fil deles i flyturer etter arm/disarm. Testet mot ArduCopter 3.3 (offentlig SITL-logg) og syntetiske 4.x-meldinger; `.tlog` støttes ikke ennå.
+- ArduPilot `.bin`: posisjon, attitude (ATT), batteri (BAT/CURR), gass (CTUN/RCOU), RSSI, flymodus, arm/disarm og failsafe (ERR). Én fil deles i flyturer etter arm/disarm. Testet mot ArduCopter 3.3 (offentlig SITL-logg) og syntetiske 4.x-meldinger.
+- ArduPilot `.tlog` (MAVLink v1/v2 fra Mission Planner/QGC): posisjon (GLOBAL_POSITION_INT, fix og satellitter fra GPS_RAW_INT), hjem (HOME_POSITION), attitude, gass (VFR_HUD), batteri (BATTERY_STATUS/SYS_STATUS), servo- og RC-kanaler, RSSI, baro (SCALED_PRESSURE), flymodus og arm/disarm fra heartbeat, og tekstmeldinger. Tiden er når bakkestasjonen mottok pakken, og raten er det telemetrien ble satt opp med (ofte 2–4 Hz). Bare meldinger fra fartøyet brukes, ikke fra bakkestasjonen. Testet mot en ekte ArduPlane 4.6.3-logg.
 - Testet mot Betaflight 4.2–4.3 og INAV 3.0. Nyere versjoner (BF 4.5/2025.x, INAV 7–8) bør testes med egne logger. Formatet er det samme, men feltlistene endres.
 - Betaflight eldre enn 4.0: spenning og strøm kan ha andre enheter (du får en advarsel).
 - «GPS, rå (moh.)» bruker havnivåhøyde, mens Cesium bruker ellipsoidehøyde. Forskjellen (geoiden) er ca. 40 m i Norge. Bruk «Mot terreng» eller juster manuelt.
