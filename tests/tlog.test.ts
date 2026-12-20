@@ -185,6 +185,34 @@ describe.runIf(has(REAL))('tlog: ekte ArduPlane 4.6.3 (Mission Planner)', () => 
   });
 });
 
+describe.runIf(has(REAL))('fly: rorutslag fra servoutganger', () => {
+  const corr = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+    const n = Math.min(a.length, b.length);
+    let ma = 0, mb = 0;
+    for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; }
+    ma /= n; mb /= n;
+    let sab = 0, saa = 0, sbb = 0;
+    for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+    return sab / Math.sqrt(saa * sbb);
+  };
+  test('følger SERVOn_FUNCTION/REVERSED og har fysisk riktig fortegn', () => {
+    const d = createDispatcher();
+    d.open(REAL, load(REAL));
+    const f = d.parse(1);
+    const ail = findSeries(f, 'ctrlAileron')!.values;
+    const ele = findSeries(f, 'ctrlElevator')!.values;
+    const rud = findSeries(f, 'ctrlRudder')!.values;
+    // Roll/pitch rate, compared ~0.3 s after the command
+    const n = f.time.length;
+    const k = Math.round(0.3 / (f.duration / n));
+    const rate = (x: Float32Array) => Float32Array.from(x, (v, i) => (i ? (v - x[i - 1]) / (f.time[i] - f.time[i - 1] || 1) : 0)).slice(k);
+    expect(corr(ail, rate(f.attitude.roll))).toBeGreaterThan(0.25); // + = roll right
+    expect(corr(ele, rate(f.attitude.pitch))).toBeGreaterThan(0.15); // + = pitch up
+    expect(corr(rud, ail)).toBeGreaterThan(0.05); // KFF_RDDRMIX: rudder follows aileron
+    for (const v of [ail, ele, rud]) expect(Math.max(...v.map(Math.abs))).toBeLessThanOrEqual(100);
+  });
+});
+
 // Same flying session as REAL, saved as a raw MAVLink stream (no time prefix) with a .bin name
 const RAW = 'ardupilot-plane-4.6.3-raa-mavlink.bin';
 describe.runIf(has(RAW) && has(REAL))('rå MAVLink: ekte ArduPlane 4.6.3 (samme økt som tlog)', () => {

@@ -3,27 +3,17 @@
  * from boxes and cylinders (no external model files, no licence questions).
  * glTF axes: +Y up, +Z forward (nose), +X to the left. Cesium maps the nose to +X.
  */
-
-type RGBA = [number, number, number, number];
-type V3 = [number, number, number];
-
-interface Mesh {
-  pos: number[];
-  nor: number[];
-  idx: number[];
-  color: RGBA;
-}
-
-/** A named glTF node: its meshes are built around the node origin, placed at `translation`. */
-interface Part {
-  name?: string;
-  translation?: V3;
-  meshes: Mesh[];
-}
+import { box, cyl, type Mesh, type Part, type RGBA, type V3 } from './geometry';
+import { plane, type ControlNode } from './planeModel';
 
 /** Names of the spinning nodes, so the scene can animate them. Spin axis is glTF +Y (quad) or +Z (plane). */
 export const PROP_NODES = { quad: ['prop0', 'prop1', 'prop2', 'prop3'], plane: ['prop0'] } as const;
-export const DISC_NODES = { quad: ['disc0', 'disc1', 'disc2', 'disc3'], plane: [] as string[] } as const;
+export const DISC_NODES = { quad: ['disc0', 'disc1', 'disc2', 'disc3'], plane: ['disc0'] } as const;
+
+/** Moving control surfaces of a model (none on the quad) */
+export function controlNodes(kind: 'quad' | 'plane'): ControlNode[] {
+  return kind === 'plane' ? plane().controls : [];
+}
 
 const CARBON: RGBA = [0.06, 0.06, 0.07, 1];
 const CARBON_EDGE: RGBA = [0.16, 0.16, 0.18, 1];
@@ -40,82 +30,6 @@ const PROP_FRONT: RGBA = [1.0, 0.38, 0.06, 1];
 const PROP_REAR: RGBA = [0.15, 0.55, 0.95, 1];
 const BLUR_FRONT: RGBA = [1.0, 0.45, 0.1, 0.12];
 const BLUR_REAR: RGBA = [0.3, 0.65, 1.0, 0.12];
-const ACCENT: RGBA = [1.0, 0.25, 0.05, 1];
-const WING: RGBA = [0.92, 0.92, 0.95, 1];
-
-const rotY = (v: V3, a: number): V3 => {
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
-};
-const rotZ = (v: V3, a: number): V3 => {
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
-};
-const rotX = (v: V3, a: number): V3 => {
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
-};
-
-/** Box centred at c with size s; rotated `rz` (twist), then `rx`, then `ry` about its centre */
-function box(c: V3, s: V3, color: RGBA, ry = 0, rx = 0, rz = 0): Mesh {
-  const m: Mesh = { pos: [], nor: [], idx: [], color };
-  const faces: { n: V3; corners: V3[] }[] = [
-    { n: [1, 0, 0], corners: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
-    { n: [-1, 0, 0], corners: [[-1, -1, 1], [-1, 1, 1], [-1, 1, -1], [-1, -1, -1]] },
-    { n: [0, 1, 0], corners: [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]] },
-    { n: [0, -1, 0], corners: [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]] },
-    { n: [0, 0, 1], corners: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
-    { n: [0, 0, -1], corners: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] },
-  ];
-  for (const f of faces) {
-    const base = m.pos.length / 3;
-    for (const k of f.corners) {
-      let p: V3 = [(k[0] * s[0]) / 2, (k[1] * s[1]) / 2, (k[2] * s[2]) / 2];
-      p = rotY(rotX(rotZ(p, rz), rx), ry);
-      m.pos.push(c[0] + p[0], c[1] + p[1], c[2] + p[2]);
-      m.nor.push(...rotY(rotX(rotZ(f.n, rz), rx), ry));
-    }
-    m.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-  return m;
-}
-
-/** Cylinder centred at c, radius r, length h, along Y (default) or Z, optionally tilted around X */
-function cyl(c: V3, r: number, h: number, color: RGBA, axis: 'y' | 'z' = 'y', seg = 24, rx = 0): Mesh {
-  const m: Mesh = { pos: [], nor: [], idx: [], color };
-  const orient = (v: V3): V3 => rotX(axis === 'z' ? [v[0], -v[2], v[1]] : v, rx);
-  const put = (p: V3, n: V3) => {
-    const q = orient(p);
-    m.pos.push(c[0] + q[0], c[1] + q[1], c[2] + q[2]);
-    m.nor.push(...orient(n));
-  };
-  // side
-  for (let i = 0; i <= seg; i++) {
-    const a = (i / seg) * Math.PI * 2;
-    const x = Math.cos(a);
-    const z = Math.sin(a);
-    put([x * r, -h / 2, z * r], [x, 0, z]);
-    put([x * r, h / 2, z * r], [x, 0, z]);
-  }
-  for (let i = 0; i < seg; i++) {
-    const k = i * 2;
-    m.idx.push(k, k + 1, k + 3, k, k + 3, k + 2);
-  }
-  // caps
-  for (const sgn of [1, -1]) {
-    const centre = m.pos.length / 3;
-    put([0, (sgn * h) / 2, 0], [0, sgn, 0]);
-    for (let i = 0; i <= seg; i++) {
-      const a = (i / seg) * Math.PI * 2;
-      put([Math.cos(a) * r, (sgn * h) / 2, Math.sin(a) * r], [0, sgn, 0]);
-    }
-    for (let i = 0; i < seg; i++) m.idx.push(centre, centre + 1 + i + (sgn > 0 ? 1 : 0), centre + 1 + i + (sgn > 0 ? 0 : 1));
-  }
-  return m;
-}
 
 /** A tapered, slightly pitched propeller blade from the hub outwards at angle a */
 function blade(hub: V3, a: number, len: number, color: RGBA): Mesh[] {
@@ -190,28 +104,6 @@ function quadParts(): Part[] {
   return parts;
 }
 
-function planeParts(): Part[] {
-  const body = [
-    box([0, 0, 0], [0.22, 0.22, 1.6], WING), // fuselage
-    box([0, 0.02, 0.15], [2.4, 0.05, 0.45], WING), // wing
-    box([1.15, 0.03, 0.15], [0.12, 0.06, 0.45], ACCENT), // wingtip (left, +X)
-    box([-1.15, 0.03, 0.15], [0.12, 0.06, 0.45], [0.1, 0.8, 0.2, 1]), // wingtip (right)
-    box([0, 0.03, -0.72], [0.8, 0.04, 0.25], WING), // stabiliser
-    box([0, 0.2, -0.72], [0.04, 0.35, 0.25], ACCENT), // fin
-  ];
-  return [
-    { meshes: body },
-    {
-      name: 'prop0',
-      translation: [0, 0, 0.85],
-      meshes: [
-        cyl([0, 0, -0.03], 0.07, 0.1, ACCENT, 'z'), // spinner
-        box([0, 0, 0.03], [0.5, 0.02, 0.04], [0.15, 0.15, 0.16, 1]), // propeller
-      ],
-    },
-  ];
-}
-
 function buildGltf(parts: Part[]): string {
   const chunks: ArrayBuffer[] = [];
   let offset = 0;
@@ -232,10 +124,13 @@ function buildGltf(parts: Part[]): string {
   const materialFor = (key: string) => {
     const known = materialIndex.get(key);
     if (known != null) return known;
-    const color = key.split(',').map(Number);
-    const isMetal = key === MOTOR_BELL.join(',') || key === ALU_RED.join(',');
+    const color = key.split('|')[0].split(',').map(Number);
+    const finish = key.split('|')[1] ?? 'matte';
+    const isMetal = finish === 'metal' || key === MOTOR_BELL.join(',') || key === ALU_RED.join(',');
+    const pbr = finish === 'gloss' ? { metallicFactor: 0.0, roughnessFactor: 0.12 } : isMetal ? { metallicFactor: 0.6, roughnessFactor: 0.35 } : { metallicFactor: 0.1, roughnessFactor: 0.6 };
     materials.push({
-      pbrMetallicRoughness: { baseColorFactor: color, metallicFactor: isMetal ? 0.6 : 0.1, roughnessFactor: 0.6 },
+      pbrMetallicRoughness: { baseColorFactor: color, ...pbr },
+      ...(finish === 'glow' ? { emissiveFactor: color.slice(0, 3) } : {}),
       ...(color[3] < 1 ? { alphaMode: 'BLEND' } : {}),
       doubleSided: true,
     });
@@ -246,7 +141,7 @@ function buildGltf(parts: Part[]): string {
     // Merge the part's meshes by colour -> one primitive per colour
     const groups = new Map<string, Mesh[]>();
     for (const mesh of part.meshes) {
-      const key = mesh.color.join(',');
+      const key = mesh.color.join(',') + (mesh.finish && mesh.finish !== 'matte' ? `|${mesh.finish}` : '');
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(mesh);
     }
@@ -309,6 +204,6 @@ let quadUri: string | null = null;
 let planeUri: string | null = null;
 
 export function droneModelUri(kind: 'quad' | 'plane'): string {
-  if (kind === 'plane') return (planeUri ??= buildGltf(planeParts()));
+  if (kind === 'plane') return (planeUri ??= buildGltf(plane().parts));
   return (quadUri ??= buildGltf(quadParts()));
 }

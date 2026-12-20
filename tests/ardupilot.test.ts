@@ -292,3 +292,19 @@ describe('gjennomgangsfunn', () => {
     expect(log.stats.truncated).toBe(false);
   });
 });
+
+describe('fly: servoutgang til rorkommando', () => {
+  test('standardoppsett uten parametere, reversering og trim', async () => {
+    const { servoChannel, servoCommand } = await import('../src/model/ardupilotFlight');
+    const def = servoChannel({}, 19)!;
+    expect(def.n).toBe(2); // ArduPlane default: elevator on output 2
+    expect(servoCommand(1900, def)).toBeCloseTo(1);
+    expect(servoCommand(1300, def)).toBeCloseTo(-0.5);
+    const h = { SERVO1_FUNCTION: '4', SERVO1_TRIM: '1546', SERVO1_REVERSED: '1', SERVO2_FUNCTION: '21' };
+    const ail = servoChannel(h, 4)!;
+    expect(servoCommand(1546, ail)).toBe(0);
+    expect(servoCommand(1100, ail)).toBeCloseTo(1); // reversed: low PWM = roll right
+    expect(servoChannel(h, 19)).toBeNull(); // parameters present, no elevator output
+    expect(servoCommand(0, ail)).toBe(0); // output off
+  });
+});

@@ -28,7 +28,8 @@ export function findSeries(f: Flight, key: string): Series | undefined {
   return f.series.find((s) => s.key === key);
 }
 
-const mainAt = (f: Flight, key: string, t: number) => {
+/** Value of a main-time-base series at time t, or null if the flight doesn't have it */
+export const mainAt = (f: Flight, key: string, t: number) => {
   const s = findSeries(f, key);
   return s ? interpAt(f.time, s.values, t) : null;
 };

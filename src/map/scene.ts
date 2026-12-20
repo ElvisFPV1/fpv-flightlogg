@@ -4,9 +4,9 @@
  */
 import * as Cesium from 'cesium';
 import type { Flight, FlightEventKind } from '../model/flight';
-import { routeColorValues, routeHeights, ramp, robustRange, sampleFlight, type FlightSample } from '../model/sample';
+import { mainAt, routeColorValues, routeHeights, ramp, robustRange, sampleFlight, type FlightSample } from '../model/sample';
 import { getSettings, ionTokenOf, type Settings, type BaseLayer, type CameraMode, type AltitudeSource } from '../state/settings';
-import { droneModelUri, DISC_NODES, PROP_NODES } from './droneModel';
+import { controlNodes, droneModelUri, DISC_NODES, PROP_NODES } from './droneModel';
 import { lowerIndex } from '../model/math';
 
 export const EVENT_COLORS: Record<FlightEventKind, string> = {
@@ -126,6 +126,8 @@ export class FlightScene {
   private armChanges: { t: number; armed: boolean }[] = [];
   /** Propeller animation: accumulated angle (rad), rate (rev/s) at the current time, last clock reading */
   private spin = { angle: 0, rate: 0, last: NaN };
+  /** Control surface commands (-1..1) at the current time: plane ailerons, elevator, rudder */
+  private controls: Record<string, number> = { ctrlAileron: 0, ctrlElevator: 0, ctrlRudder: 0 };
   /**
    * Clock (s) that drives the propeller animation. The interactive map uses wall-clock time so the
    * props keep turning while paused on an armed moment; the video renderer sets it to flight time.
@@ -174,6 +176,15 @@ export class FlightScene {
         }, false),
       });
     });
+    // Control surfaces turn about their hinge line by the logged command
+    for (const c of controlNodes(kind)) {
+      const axis = new Cesium.Cartesian3(...c.axis);
+      const q = new Cesium.Quaternion();
+      const k = (c.sign * c.maxDeg * Math.PI) / 180;
+      out[c.name] = new Cesium.NodeTransformationProperty({
+        rotation: new Cesium.CallbackProperty(() => Cesium.Quaternion.fromAxisAngle(axis, k * (this.controls[c.key] ?? 0), q), false),
+      });
+    }
     const shown = new Cesium.Cartesian3(1, 1, 1);
     const hidden = new Cesium.Cartesian3(0.001, 0.001, 0.001);
     for (const name of DISC_NODES[kind]) {
@@ -345,7 +356,7 @@ export class FlightScene {
         uri: droneModelUri(f.craftKind),
         minimumPixelSize: 56,
         maximumScale: 400,
-        scale: f.craftKind === 'plane' ? 1.2 : 0.8,
+        scale: f.craftKind === 'plane' ? 1.3 : 0.8,
         nodeTransformations: new Cesium.PropertyBag(this.propTransforms(f.craftKind)),
       },
     });
@@ -385,6 +396,10 @@ export class FlightScene {
     // Idle spin when armed, faster with throttle (a readable 1.5-7.5 rev/s, not real RPM)
     const thr = s.throttle != null ? Math.min(Math.max(s.throttle, 0), 100) : 30;
     this.spin.rate = this.armedAt(t) ? 1.5 + thr * 0.06 : 0;
+    for (const key of Object.keys(this.controls)) {
+      const v = mainAt(this.flight, key, t);
+      this.controls[key] = v != null && Number.isFinite(v) ? Math.min(Math.max(v / 100, -1), 1) : 0;
+    }
     const pos = this.positionAt(t);
     if (!pos || !this.drone) return s;
     const hpr = new Cesium.HeadingPitchRoll(

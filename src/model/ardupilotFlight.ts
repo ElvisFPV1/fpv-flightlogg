@@ -34,6 +34,54 @@ function field(m: DfMessages | undefined, ...names: string[]): Float64Array | nu
   return null;
 }
 
+/** Plane control surfaces: series key, chart label and ArduPilot SERVOn_FUNCTION number */
+export const PLANE_CONTROLS = [
+  { key: 'ctrlAileron', label: 'Krengeror', fn: 4 },
+  { key: 'ctrlElevator', label: 'Høyderor', fn: 19 },
+  { key: 'ctrlRudder', label: 'Sideror', fn: 21 },
+] as const;
+
+/** ArduPlane's default output functions when the log has no SERVOn_FUNCTION parameters */
+const DEFAULT_SERVO_FUNCTION: Record<number, number> = { 1: 4, 2: 19, 3: 70, 4: 21 };
+
+interface ServoChannel {
+  n: number;
+  min: number;
+  max: number;
+  trim: number;
+  reversed: boolean;
+}
+
+/** First output channel (1..16) with the given SERVOn_FUNCTION, with its range from the parameters */
+export function servoChannel(headers: Record<string, string>, fn: number): ServoChannel | null {
+  const hasParams = Object.keys(headers).some((k) => /^SERVO\d+_FUNCTION$/.test(k));
+  const num = (k: string, def: number) => {
+    const v = Number(headers[k]);
+    return headers[k] != null && Number.isFinite(v) ? v : def;
+  };
+  for (let n = 1; n <= 16; n++) {
+    const f = hasParams ? num(`SERVO${n}_FUNCTION`, 0) : (DEFAULT_SERVO_FUNCTION[n] ?? 0);
+    if (f !== fn) continue;
+    const min = num(`SERVO${n}_MIN`, 1100);
+    const max = num(`SERVO${n}_MAX`, 1900);
+    const trim = num(`SERVO${n}_TRIM`, 1500);
+    if (!(max > min)) return null;
+    return { n, min, max, trim: Math.min(Math.max(trim, min), max), reversed: num(`SERVO${n}_REVERSED`, 0) !== 0 };
+  }
+  return null;
+}
+
+/**
+ * Servo PWM back to ArduPilot's logical command (-1..1): positive = roll right, pitch up, yaw right.
+ * Undoes SERVOn_REVERSED, so the sign follows the command, not how the servo is installed.
+ */
+export function servoCommand(pwm: number, ch: ServoChannel): number {
+  if (!(pwm > 0)) return 0;
+  const span = pwm >= ch.trim ? ch.max - ch.trim : ch.trim - ch.min;
+  const v = span > 0 ? (pwm - ch.trim) / span : 0;
+  return v === 0 ? 0 : Math.min(Math.max(ch.reversed ? -v : v, -1), 1);
+}
+
 export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName: string): Flight {
   const M = log.messages;
   const fw = apFirmware(log);
@@ -106,6 +154,22 @@ export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName:
     for (let i = 0; i < n; i++) baro.values[i] -= b0;
   }
 
+  const headers: Record<string, string> = {};
+  const parm = M.PARM;
+  if (parm) for (let i = 0; i < parm.count; i++) headers[parm.str.Name[i]] = String(parm.num.Value[i]);
+
+  // Plane control surfaces (logical command, -100..100 %), from the servo outputs and SERVOn_* parameters
+  if (fw.vehicle === 'plane' && rcou) {
+    for (const ctl of PLANE_CONTROLS) {
+      const ch = servoChannel(headers, ctl.fn);
+      if (!ch) continue;
+      const raw = field(rcou, `C${ch.n}`, `Ch${ch.n}`);
+      if (!raw) continue;
+      const v = Float64Array.from(raw, (pwm) => servoCommand(pwm, ch));
+      add(ctl.key, ctl.label, '%', 'motors', rcou, v, 100);
+    }
+  }
+
   // Motors (% of 1000..2000 µs), RC input
   for (let c = 1; c <= 4; c++) add(`motor${c - 1}`, `Motor ${c}`, '%', 'motors', rcou, field(rcou, `C${c}`, `Ch${c}`), 0.1, -100);
   const rcin = M.RCIN;
@@ -123,9 +187,6 @@ export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName:
   );
 
   const events = buildEvents(log, fw.vehicle, lo, hi, rel, duration);
-  const headers: Record<string, string> = {};
-  const parm = M.PARM;
-  if (parm) for (let i = 0; i < parm.count; i++) headers[parm.str.Name[i]] = String(parm.num.Value[i]);
 
   const summary = buildSummary({
     time,
