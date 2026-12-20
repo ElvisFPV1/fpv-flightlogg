@@ -3,6 +3,10 @@
  * each packet is prefixed by an 8-byte big-endian receive time in µs since 1970.
  * Supports MAVLink v1 (0xFE) and v2 (0xFD, incl. signed and truncated payloads).
  *
+ * Also reads raw MAVLink streams without the time prefix (Mission Planner .rlog, or telemetry
+ * saved as .bin by some ground stations). Time then comes from the vehicle clock (time_boot_ms
+ * in the autopilot's messages), and SYSTEM_TIME gives the wall-clock offset when GPS time is known.
+ *
  * The vehicle's messages are translated into the same message names and units as the
  * ArduPilot DataFlash decoder produces (ATT, GPS, BAT, CTUN, BARO, RCOU, RCIN, RSSI,
  * EV, MODE, ORGN, MSG, PARM), so buildArdupilotFlight can build the Flight unchanged.
@@ -35,7 +39,11 @@ interface Layout {
   def: MsgDef;
   length: number;
   offsets: number[];
+  /** Byte offset of time_boot_ms, or -1 */
+  bootOffset: number;
 }
+
+const MSG_SYSTEM_TIME = 2;
 
 const LAYOUTS = new Map<number, Layout>();
 for (const [id, def] of Object.entries(DEFS)) {
@@ -45,7 +53,8 @@ for (const [id, def] of Object.entries(DEFS)) {
     offsets.push(o);
     o += SIZE[type] * Math.max(1, n);
   }
-  LAYOUTS.set(Number(id), { def, length: o, offsets });
+  const b = def.fields.findIndex(([name]) => name === 'time_boot_ms');
+  LAYOUTS.set(Number(id), { def, length: o, offsets, bootOffset: b >= 0 ? offsets[b] : -1 });
 }
 
 function readTs(d: Uint8Array, p: number): number {
@@ -55,17 +64,23 @@ function readU32BE(d: Uint8Array, p: number): number {
   return ((d[p] << 24) >>> 0) + (d[p + 1] << 16) + (d[p + 2] << 8) + d[p + 3];
 }
 
-/** Total frame size (incl. the 8-byte time prefix) if a plausible frame starts at p, else 0 */
-function frameAt(d: Uint8Array, p: number): number {
-  if (p + 8 + 8 > d.length) return 0;
-  const stx = d[p + 8];
+/** Bytes before each MAVLink frame: 8 for .tlog (receive time), 0 for a raw stream */
+type Prefix = 0 | 8;
+
+/** Total frame size (incl. any time prefix) if a plausible frame starts at p, else 0 */
+function frameAt(d: Uint8Array, p: number, pre: Prefix = 8): number {
+  if (p + pre + 8 > d.length) return 0;
+  const stx = d[p + pre];
   if (stx !== STX_V1 && stx !== STX_V2) return 0;
-  const ts = readTs(d, p);
-  if (ts < TS_MIN || ts > TS_MAX) return 0;
-  const len = d[p + 9];
-  if (stx === STX_V1) return 8 + 6 + len + 2;
-  const signed = (d[p + 10] & 1) !== 0;
-  return 8 + 10 + len + 2 + (signed ? 13 : 0);
+  if (pre) {
+    const ts = readTs(d, p);
+    if (ts < TS_MIN || ts > TS_MAX) return 0;
+  }
+  const len = d[p + pre + 1];
+  if (stx === STX_V1) return pre + 6 + len + 2;
+  const flags = d[p + pre + 2];
+  if (flags & ~1) return 0; // only the "signed" flag is defined
+  return pre + 10 + len + 2 + (flags & 1 ? 13 : 0);
 }
 
 function crcX25(d: Uint8Array, start: number, end: number, extra: number): number {
@@ -90,6 +105,36 @@ export function isTlog(d: Uint8Array): boolean {
     if (p === d.length) return true; // tiny file: every frame lined up
   }
   return true;
+}
+
+/**
+ * True if the data is a raw MAVLink stream (no time prefix): the first frames line up
+ * back to back and at least two known messages have a valid CRC.
+ */
+export function isRawMavlink(d: Uint8Array): boolean {
+  let p = 0;
+  while (p < Math.min(d.length, 300) && d[p] !== STX_V1 && d[p] !== STX_V2) p++;
+  let frames = 0;
+  let valid = 0;
+  while (frames < 8) {
+    const n = frameAt(d, p, 0);
+    if (!n || p + n > d.length) break;
+    if (crcOk(d, p, 0)) valid++;
+    frames++;
+    p += n;
+  }
+  return valid >= 2 && frames >= 3;
+}
+
+/** Known message with a valid CRC at p? */
+function crcOk(d: Uint8Array, p: number, pre: Prefix): boolean {
+  const v2 = d[p + pre] === STX_V2;
+  const len = d[p + pre + 1];
+  const msgId = v2 ? d[p + pre + 7] | (d[p + pre + 8] << 8) | (d[p + pre + 9] << 16) : d[p + pre + 5];
+  const hdrEnd = p + pre + (v2 ? 10 : 6);
+  const lay = LAYOUTS.get(msgId);
+  if (!lay) return false;
+  return crcX25(d, p + pre + 1, hdrEnd + len, lay.def.crcExtra) === (d[hdrEnd + len] | (d[hdrEnd + len + 1] << 8));
 }
 
 const latin1 = new TextDecoder('latin1');
@@ -140,17 +185,29 @@ export interface TlogStats {
   corruptBytes: number;
   truncated: boolean;
   packets: number;
+  /** Raw streams: first vehicle clock reading (µs since boot, after reboot stitching), or -1 if none */
+  firstClockUs: number;
+  /** Raw streams: wall-clock time (µs since 1970) minus stream time, from SYSTEM_TIME; null if unknown */
+  wallOffsetUs: number | null;
 }
 
-/** Walk all frames; calls onPacket for every known message with a valid CRC (optionally only ids in `only`) */
-export function readTlog(d: Uint8Array, onPacket: (p: MavPacket) => void, only?: ReadonlySet<number>): TlogStats {
-  const stats: TlogStats = { totalBytes: d.length, corruptBytes: 0, truncated: false, packets: 0 };
+/**
+ * Walk all frames; calls onPacket for every known message with a valid CRC (optionally only ids in `only`).
+ * With `raw`, frames have no time prefix and packet times are the vehicle clock (µs since boot,
+ * monotonic across reboots); packets before the first clock reading get t = -1.
+ */
+export function readTlog(d: Uint8Array, onPacket: (p: MavPacket) => void, only?: ReadonlySet<number>, raw = false): TlogStats {
+  const stats: TlogStats = { totalBytes: d.length, corruptBytes: 0, truncated: false, packets: 0, firstClockUs: -1, wallOffsetUs: null };
+  const pre: Prefix = raw ? 0 : 8;
   let p = 0;
-  let lastT = 0;
+  let lastT = raw ? -1 : 0;
+  let clockSys = -1; // raw: the autopilot whose time_boot_ms drives the clock
+  let lastBootUs = -1;
+  let rebootBaseUs = 0;
   while (p < d.length) {
-    const n = frameAt(d, p);
+    const n = frameAt(d, p, pre);
     if (!n) {
-      if (d.length - p < 16) {
+      if (d.length - p < pre + 8) {
         stats.truncated = true; // tail too short for a frame
         break;
       }
@@ -162,30 +219,48 @@ export function readTlog(d: Uint8Array, onPacket: (p: MavPacket) => void, only?:
       stats.truncated = true;
       break;
     }
-    const v2 = d[p + 8] === STX_V2;
-    const len = d[p + 9];
-    const msgId = v2 ? d[p + 15] | (d[p + 16] << 8) | (d[p + 17] << 16) : d[p + 13];
-    const hdrEnd = p + (v2 ? 18 : 14);
+    const q = p + pre;
+    const v2 = d[q] === STX_V2;
+    const len = d[q + 1];
+    const msgId = v2 ? d[q + 7] | (d[q + 8] << 8) | (d[q + 9] << 16) : d[q + 5];
+    const hdrEnd = q + (v2 ? 10 : 6);
+    const sys = v2 ? d[q + 5] : d[q + 3];
+    const comp = v2 ? d[q + 6] : d[q + 4];
     const lay = LAYOUTS.get(msgId);
     if (lay) {
       const crc = d[hdrEnd + len] | (d[hdrEnd + len + 1] << 8);
-      if (crcX25(d, p + 9, hdrEnd + len, lay.def.crcExtra) !== crc) {
+      if (crcX25(d, q + 1, hdrEnd + len, lay.def.crcExtra) !== crc) {
         stats.corruptBytes++;
         p++;
         continue;
       }
-      const t = Math.max(readTs(d, p), lastT);
+      let t: number;
+      let f: Record<string, number | number[] | string> | null = null;
+      if (!raw) t = Math.max(readTs(d, p), lastT);
+      else {
+        // Vehicle clock: time_boot_ms from the autopilot (component 1)
+        if (comp === 1 && lay.bootOffset >= 0 && (clockSys < 0 || sys === clockSys)) {
+          f = unpack(lay, d, hdrEnd, len);
+          const bootUs = (f.time_boot_ms as number) * 1000;
+          if (bootUs > 0) {
+            clockSys = sys;
+            // Reboot (clock jumps back by > 5 s): continue from where the previous boot ended
+            if (lastBootUs >= 0 && bootUs < lastBootUs - 5e6) rebootBaseUs += lastBootUs - bootUs;
+            lastBootUs = bootUs;
+            const st = bootUs + rebootBaseUs;
+            if (stats.firstClockUs < 0) stats.firstClockUs = st;
+            lastT = Math.max(st, lastT);
+            if (msgId === MSG_SYSTEM_TIME && stats.wallOffsetUs === null && (f.time_unix_usec as number) > TS_MIN) {
+              stats.wallOffsetUs = (f.time_unix_usec as number) - st;
+            }
+          }
+        }
+        t = lastT;
+      }
       lastT = t;
       stats.packets++;
-      if (!only || only.has(msgId)) onPacket({
-        t,
-        msgId,
-        sys: v2 ? d[p + 13] : d[p + 11],
-        comp: v2 ? d[p + 14] : d[p + 12],
-        name: lay.def.name,
-        f: unpack(lay, d, hdrEnd, len),
-      });
-    } else if (!frameAt(d, p + n) && p + n < d.length) {
+      if (!only || only.has(msgId)) onPacket({ t, msgId, sys, comp, name: lay.def.name, f: f ?? unpack(lay, d, hdrEnd, len) });
+    } else if (!frameAt(d, p + n, pre) && p + n < d.length) {
       // unknown message: CRC can't be checked, so require the next frame to line up
       stats.corruptBytes++;
       p++;
@@ -229,8 +304,16 @@ function pressureAlt(hPa: number): number {
   return 44330 * (1 - Math.pow(hPa / 1013.25, 1 / 5.255));
 }
 
-/** Decode a .tlog into DataFlash-style messages for the vehicle (first ArduPilot/autopilot system seen) */
-export function decodeTlog(d: Uint8Array): DfLog {
+export interface MavLog extends DfLog {
+  /** Times are µs since 1970 (true for .tlog, and for raw streams once SYSTEM_TIME had GPS time) */
+  wallClock: boolean;
+}
+
+/**
+ * Decode a .tlog (or, with `raw`, a raw MAVLink stream) into DataFlash-style messages
+ * for the vehicle (first ArduPilot/autopilot system seen).
+ */
+export function decodeTlog(d: Uint8Array, raw = false): MavLog {
   // Pass 1 (heartbeats + battery only): find the vehicle and whether it sends BATTERY_STATUS.
   // Vehicle = system sending an autopilot heartbeat (not a GCS); prefer component 1.
   let vSys = -1;
@@ -252,6 +335,7 @@ export function decodeTlog(d: Uint8Array): DfLog {
       }
     },
     new Set([0, 147]),
+    raw,
   );
   const plane = PLANE_TYPES.has(vType);
   // SYS_STATUS is only a fallback when the vehicle never sends BATTERY_STATUS (it has no mAh)
@@ -350,7 +434,14 @@ export function decodeTlog(d: Uint8Array): DfLog {
         C.PARM.push(t, { Value: f.param_value }, { Name: f.param_id });
         break;
     }
-  });
+  }, undefined, raw);
+
+  if (raw) {
+    // Packets before the first clock reading get the first reading; then shift to wall clock if known
+    const first = Math.max(0, stats.firstClockUs);
+    const off = stats.wallOffsetUs ?? 0;
+    for (const col of Object.values(C)) for (let i = 0; i < col.t.length; i++) col.t[i] = (col.t[i] < 0 ? first : col.t[i]) + off;
+  }
 
   // Every field must have one value per row (SYS_STATUS fallback has no CurrTot)
   const messages: Record<string, DfMessages> = {};
@@ -359,5 +450,9 @@ export function decodeTlog(d: Uint8Array): DfLog {
     for (const [k, v] of Object.entries(col.num)) if (v.length !== col.t.length) delete col.num[k];
     messages[col.name] = col.done();
   }
-  return { messages, stats: { totalBytes: stats.totalBytes, corruptBytes: stats.corruptBytes, truncated: stats.truncated } };
+  return {
+    messages,
+    stats: { totalBytes: stats.totalBytes, corruptBytes: stats.corruptBytes, truncated: stats.truncated },
+    wallClock: !raw || stats.wallOffsetUs !== null,
+  };
 }

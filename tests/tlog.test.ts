@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
-import { decodeTlog, isTlog, readTlog } from '../src/parser/mavlink/tlog';
+import { decodeTlog, isRawMavlink, isTlog, readTlog } from '../src/parser/mavlink/tlog';
 import { isDataflash } from '../src/parser/ardupilot/dataflash';
 import { createDispatcher } from '../src/worker/dispatch';
 import { findSeries } from '../src/model/sample';
@@ -15,8 +15,9 @@ const PLANE = 1;
 const ARMED = 128;
 
 /** A short plane flight: disarmed 2 s, armed 10 s (FBWA→RTL), disarmed 2 s, at 5 Hz */
-function synthFlight(v2: boolean) {
-  const w = new TlogWriter(v2);
+function synthFlight(v2: boolean, raw = false) {
+  // raw: vehicle booted 60 s before T0
+  const w = new TlogWriter(v2, raw ? { bootUs: T0 - 60e6 } : null);
   const gcs = (t: number) => w.add(t, 'HEARTBEAT', { type: 6, autopilot: 8 }, 255, 190);
   w.add(T0, 'STATUSTEXT', { severity: 6, text: 'ArduPlane V4.6.3 (3fc7011a)' });
   w.add(T0, 'HOME_POSITION', { latitude: 611832796, longitude: 114641167, altitude: 271770 });
@@ -25,6 +26,8 @@ function synthFlight(v2: boolean) {
     const t = T0 + s * 1e6;
     const armed = s >= 2 && s < 12;
     if (k % 5 === 0) {
+      // raw logs often start before the vehicle has GPS time
+      if (raw) w.add(t, 'SYSTEM_TIME', { time_unix_usec: s < 1 ? 0 : t });
       w.add(t, 'HEARTBEAT', { type: PLANE, autopilot: 3, base_mode: armed ? ARMED : 0, custom_mode: s >= 8 ? 11 : 5 });
       gcs(t);
     }
@@ -108,7 +111,49 @@ describe('tlog: syntetisk', () => {
     expect(cut.truncated).toBe(true);
   });
 
+  for (const v2 of [false, true]) {
+    test(`rå MAVLink ${v2 ? 'v2' : 'v1'} uten tidsprefiks (.rlog / .bin fra bakkestasjon)`, () => {
+      const data = synthFlight(v2, true);
+      expect(isTlog(data)).toBe(false);
+      expect(isDataflash(data)).toBe(false);
+      expect(isRawMavlink(data)).toBe(true);
+
+      const d = createDispatcher();
+      const { entries, kind } = d.open(v2 ? 'telemetri.bin' : 'telemetri.rlog', data);
+      expect(kind).toBe('ardupilot');
+      expect(entries.length).toBe(1);
+      const f = d.parse(0);
+      expect(f.craftKind).toBe('plane');
+      // wall clock from SYSTEM_TIME, flight time from the vehicle clock (time_boot_ms)
+      expect(f.startDatetime?.startsWith('2026-06-10T08:00')).toBe(true);
+      const ref = createDispatcher();
+      ref.open('ref.tlog', synthFlight(v2));
+      expect(f.duration).toBeCloseTo(ref.parse(0).duration, 1);
+      expect(f.gps!.count).toBeGreaterThan(40);
+      expect(f.summary.maxDistHome).toBeGreaterThan(190);
+      expect(f.events.map((e) => e.label)).toContain('Disarm');
+    });
+  }
+
+  test('rå MAVLink uten SYSTEM_TIME-klokke: flytur uten dato', () => {
+    const w = new TlogWriter(true, { bootUs: 0 });
+    for (let k = 0; k < 50; k++) {
+      const t = 5e6 + k * 2e5;
+      if (k % 5 === 0) w.add(t, 'HEARTBEAT', { type: PLANE, autopilot: 3, base_mode: k > 5 && k < 45 ? ARMED : 0 });
+      w.add(t, 'ATTITUDE', { roll: 0 });
+      w.add(t, 'GLOBAL_POSITION_INT', { lat: 611832796 + k * 100, lon: 114641167, alt: 271770 });
+    }
+    const d = createDispatcher();
+    const { entries } = d.open('rå.bin', w.bytes());
+    expect(entries.length).toBe(1);
+    const f = d.parse(0);
+    expect(f.startDatetime).toBeNull();
+    expect(f.duration).toBeGreaterThan(7);
+  });
+
   test('blackbox-tekst og tom fil er ikke tlog', () => {
+    expect(isRawMavlink(new TextEncoder().encode('H Product:Blackbox flight data recorder by Nicholas Sherlock\n'))).toBe(false);
+    expect(isRawMavlink(new Uint8Array(0))).toBe(false);
     expect(isTlog(new TextEncoder().encode('H Product:Blackbox flight data recorder by Nicholas Sherlock\n'))).toBe(false);
     expect(isTlog(new Uint8Array(0))).toBe(false);
   });
@@ -137,5 +182,33 @@ describe.runIf(has(REAL))('tlog: ekte ArduPlane 4.6.3 (Mission Planner)', () => 
     expect(f.summary.mAhUsed).toBeLessThan(850);
     expect(f.events.some((e) => e.kind === 'arm')).toBe(true);
     expect(f.startDatetime?.startsWith('2026-06-10')).toBe(true);
+  });
+});
+
+// Same flying session as REAL, saved as a raw MAVLink stream (no time prefix) with a .bin name
+const RAW = 'ardupilot-plane-4.6.3-raa-mavlink.bin';
+describe.runIf(has(RAW) && has(REAL))('rå MAVLink: ekte ArduPlane 4.6.3 (samme økt som tlog)', () => {
+  const d = createDispatcher();
+  const { entries, kind } = d.open(RAW, load(RAW));
+  const t = createDispatcher();
+  t.open(REAL, load(REAL));
+  test('gjenkjennes og deles i de samme tre flyturene', () => {
+    expect(kind).toBe('ardupilot');
+    expect(entries.length).toBe(3);
+  });
+  test('lengste flytur stemmer med tlog-en', () => {
+    const f = d.parse(1);
+    const ref = t.parse(1);
+    expect(f.craftKind).toBe('plane');
+    expect(f.firmwareVersion).toBe('4.6.3');
+    expect(f.gps!.count).toBeGreaterThan(900);
+    expect(f.duration).toBeCloseTo(ref.duration, -1); // vehicle clock vs receive time: within ~5 s
+    expect(f.summary.distance).toBeGreaterThan(ref.summary.distance! * 0.97);
+    expect(f.summary.distance).toBeLessThan(ref.summary.distance! * 1.03);
+    expect(f.summary.maxAltRel).toBeCloseTo(ref.summary.maxAltRel!, 0);
+    expect(f.summary.mAhUsed).toBeCloseTo(ref.summary.mAhUsed!, -1);
+    expect(f.home!.lat).toBeCloseTo(ref.home!.lat, 4);
+    // wall clock from SYSTEM_TIME: within a few seconds of the tlog's receive time
+    expect(Math.abs(Date.parse(f.startDatetime!) - Date.parse(ref.startDatetime!))).toBeLessThan(5000);
   });
 });

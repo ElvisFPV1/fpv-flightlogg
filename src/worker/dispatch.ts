@@ -1,6 +1,6 @@
 /**
  * Pure open/parse logic behind the parse worker: picks the reader from file content
- * (ArduPilot DataFlash, MAVLink .tlog, Blackbox Explorer CSV, or Betaflight/INAV blackbox).
+ * (ArduPilot DataFlash, MAVLink .tlog, raw MAVLink stream, Blackbox Explorer CSV, or Betaflight/INAV blackbox).
  */
 import { indexLogs, parseLog, type LogIndexEntry } from '../parser/parser';
 import { buildFlight, type Flight } from '../model/flight';
@@ -8,12 +8,12 @@ import { parseCsvLog } from '../parser/csv';
 import { decodeDataflash, isDataflash, type DfLog } from '../parser/ardupilot/dataflash';
 import { indexArdupilot } from '../parser/ardupilot/meta';
 import { AP_MESSAGES, buildArdupilotFlight } from '../model/ardupilotFlight';
-import { decodeTlog, isTlog } from '../parser/mavlink/tlog';
+import { decodeTlog, isRawMavlink, isTlog } from '../parser/mavlink/tlog';
 
 export type FileKind = 'blackbox' | 'csv' | 'ardupilot';
 
 export const NO_LOG_MESSAGE =
-  'Fant ingen logg i fila. Støttet: .bbl/.bfl/.txt fra Betaflight eller INAV (med "H Product:Blackbox flight data recorder"-header), CSV fra Blackbox Explorer, ArduPilot .bin (DataFlash) og MAVLink-telemetrilogg (.tlog).';
+  'Fant ingen logg i fila. Støttet: .bbl/.bfl/.txt fra Betaflight eller INAV (med "H Product:Blackbox flight data recorder"-header), CSV fra Blackbox Explorer, ArduPilot .bin (DataFlash) og MAVLink-telemetrilogg (.tlog, eller rå MAVLink som .rlog/.bin).';
 
 export function createDispatcher() {
   let data: Uint8Array | null = null;
@@ -22,6 +22,7 @@ export function createDispatcher() {
   let kind: FileKind = 'blackbox';
   let csvFlight: Flight | null = null;
   let df: DfLog | null = null;
+  /** MAVLink log whose times are µs since 1970 */
   let tlog = false;
 
   return {
@@ -36,12 +37,14 @@ export function createDispatcher() {
         df = decodeDataflash(bytes, { only: AP_MESSAGES });
         entries = indexArdupilot(df, bytes.length);
         data = null; // the decoded columns are all we need; free the file
-      } else if (isTlog(bytes)) {
+      } else if (isTlog(bytes) || isRawMavlink(bytes)) {
+        // .tlog has receive times; a raw stream (.rlog, or a ground station's .bin) uses the vehicle clock
         kind = 'ardupilot';
-        tlog = true;
-        df = decodeTlog(bytes);
+        const mav = decodeTlog(bytes, !isTlog(bytes));
+        tlog = mav.wallClock;
+        df = mav;
         entries = df.messages.ATT ? indexArdupilot(df, bytes.length) : [];
-        for (const e of entries) e.logStartDatetime = e.tStartUs ? new Date(e.tStartUs / 1000).toISOString() : null;
+        for (const e of entries) e.logStartDatetime = tlog && e.tStartUs ? new Date(e.tStartUs / 1000).toISOString() : null;
         data = null;
       } else if (/\.csv$/i.test(name)) {
         kind = 'csv';
@@ -60,7 +63,7 @@ export function createDispatcher() {
       if (!entry && (df || data)) throw new Error('Ugyldig loggnummer');
       if (df) {
         const f = buildArdupilotFlight(df, entry, fileName);
-        // .tlog times are wall-clock receive times (µs since 1970)
+        // MAVLink log times are wall-clock times (µs since 1970)
         if (tlog && !f.startDatetime) f.startDatetime = new Date(f.t0 / 1000).toISOString();
         return f;
       }

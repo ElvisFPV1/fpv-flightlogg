@@ -1,4 +1,8 @@
-/** Writes synthetic .tlog files (MAVLink v1 or v2 frames with 8-byte BE µs prefix) for tests */
+/**
+ * Writes synthetic .tlog files (MAVLink v1 or v2 frames with 8-byte BE µs prefix) for tests.
+ * With `raw`, frames have no prefix (raw MAVLink stream, like Mission Planner's .rlog) and
+ * time_boot_ms is filled from the time given to add() relative to `bootUs`.
+ */
 import { DEFS } from '../../src/parser/mavlink/defs';
 
 const SIZE: Record<string, number> = { f: 4, d: 8, c: 1, b: 1, B: 1, h: 2, H: 2, i: 4, I: 4, q: 8, Q: 8 };
@@ -17,7 +21,7 @@ export class TlogWriter {
   private chunks: number[] = [];
   private seq = 0;
 
-  constructor(private v2 = false) {}
+  constructor(private v2 = false, private raw: { bootUs: number } | null = null) {}
 
   add(tUs: number, name: string, values: Record<string, number | string | number[]>, sys = 1, comp = 1, opts: { badCrc?: boolean } = {}) {
     const [idStr, def] = Object.entries(DEFS).find(([, d]) => d.name === name)!;
@@ -28,7 +32,7 @@ export class TlogWriter {
     const dv = new DataView(buf);
     let o = 0;
     for (const [field, t, n] of def.fields) {
-      const v = values[field] ?? 0;
+      const v = values[field] ?? (this.raw && field === 'time_boot_ms' ? Math.round((tUs - this.raw.bootUs) / 1000) : 0);
       const count = Math.max(1, n);
       for (let i = 0; i < count; i++) {
         const x = t === 'c' ? (typeof v === 'string' ? v.charCodeAt(i) || 0 : 0) : Array.isArray(v) ? (v[i] ?? 0) : (v as number);
@@ -58,7 +62,7 @@ export class TlogWriter {
     const ts = BigInt(Math.round(tUs));
     const tsBytes: number[] = [];
     for (let i = 7; i >= 0; i--) tsBytes.push(Number((ts >> BigInt(i * 8)) & 0xffn));
-    this.chunks.push(...tsBytes, this.v2 ? 0xfd : 0xfe, ...hdr, ...payload, c & 0xff, c >> 8);
+    this.chunks.push(...(this.raw ? [] : tsBytes), this.v2 ? 0xfd : 0xfe, ...hdr, ...payload, c & 0xff, c >> 8);
   }
 
   bytes(): Uint8Array {
