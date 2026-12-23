@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 
 export type BaseLayer = 'esri' | 'osm' | 'kartverket' | 'ion';
 export type AltitudeSource = 'gpsRel' | 'gpsMsl' | 'baro';
-export type ColorBy = 'speed' | 'altitude' | 'throttle' | 'vbat' | 'rssi' | 'none';
+export type ColorBy = 'speed' | 'altitude' | 'throttle' | 'vbat' | 'current' | 'rssi' | 'sats' | 'none';
 export type CameraMode = 'free' | 'follow' | 'top' | 'fpv';
 export type Buildings = 'off' | 'osm' | 'google';
 
@@ -20,7 +20,11 @@ export interface Settings {
   fpvUptilt: number; // deg
   followDistance: number; // m
   showGroundTrack: boolean;
+  /** Translucent wall from the route down to the ground */
+  showCurtain: boolean;
   chartGroups: string[];
+  /** Drone/plane chosen by the user, per craft (see model/craftKind.ts) */
+  craftOverrides: Record<string, 'quad' | 'plane'>;
 }
 
 const DEFAULTS: Settings = {
@@ -36,7 +40,9 @@ const DEFAULTS: Settings = {
   fpvUptilt: 25,
   followDistance: 40,
   showGroundTrack: true,
+  showCurtain: false,
   chartGroups: ['altitude', 'speed', 'throttle', 'battery'],
+  craftOverrides: {},
 };
 
 const KEY = 'fpv-flightlogg-settings';

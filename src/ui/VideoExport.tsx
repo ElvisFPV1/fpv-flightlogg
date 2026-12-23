@@ -1,8 +1,11 @@
 import { useRef, useState } from 'react';
 import type { Flight } from '../model/flight';
 import { getSettings } from '../state/settings';
-import { exportVideo, webCodecsAvailable, type VideoOptions, type VideoProgress } from '../video/videoExport';
+import type { VideoOptions, VideoProgress } from '../video/videoExport';
+import { playback } from '../state/playback';
 import { fmtTime } from './format';
+
+const webCodecsAvailable = () => 'VideoEncoder' in window && 'VideoFrame' in window;
 
 const RESOLUTIONS = {
   '720p': [1280, 720],
@@ -16,7 +19,7 @@ export function VideoExport({ flight }: { flight: Flight }) {
   const [fps, setFps] = useState(30);
   const [camera, setCamera] = useState<VideoOptions['camera']>('follow');
   const [start, setStart] = useState(0);
-  const [end, setEnd] = useState(Math.round(flight.duration * 10) / 10);
+  const [end, setEnd] = useState(Math.floor(flight.duration * 10) / 10);
   const [stats, setStats] = useState(true);
   const [minimap, setMinimap] = useState(true);
   const [time, setTime] = useState(true);
@@ -30,13 +33,17 @@ export function VideoExport({ flight }: { flight: Flight }) {
   if (!webCodecsAvailable()) return <p className="muted">Nettleseren støtter ikke WebCodecs. Bruk Chrome, Edge eller Safari 17+.</p>;
 
   const frames = Math.max(0, Math.floor((end - start) * fps));
+  const now = () => Math.round(playback.t * 10) / 10;
   const run = async () => {
     const [w, h] = RESOLUTIONS[res];
     const ac = new AbortController();
     abortRef.current = ac;
     setMsg(null);
     startedRef.current = performance.now();
+    playback.pause();
     try {
+      // Loaded on demand: it brings in all of Cesium
+      const { exportVideo } = await import('../video/videoExport');
       const out = await exportVideo(
         flight,
         getSettings(),
@@ -48,7 +55,7 @@ export function VideoExport({ flight }: { flight: Flight }) {
         const url = URL.createObjectURL(out.blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${(flight.craftName || 'flytur').replace(/[^\w-]+/g, '_')}_${res}.mp4`;
+        a.download = `${(flight.craftName || 'flytur').replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${res}.mp4`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
       }
@@ -109,6 +116,17 @@ export function VideoExport({ flight }: { flight: Flight }) {
           Til (s)
           <input type="number" min={start} max={flight.duration} step={0.1} value={end} onChange={(e) => setEnd(Math.min(flight.duration, Number(e.target.value)))} disabled={busy} />
         </label>
+      </div>
+      <div className="btn-row">
+        <button className="small" disabled={busy} onClick={() => setStart(Math.min(end, now()))} title="Sett starten til tidspunktet på tidslinjen">
+          Start her
+        </button>
+        <button className="small" disabled={busy} onClick={() => setEnd(Math.max(start, now()))} title="Sett slutten til tidspunktet på tidslinjen">
+          Slutt her
+        </button>
+        <button className="small ghost" disabled={busy} onClick={() => (setStart(0), setEnd(Math.floor(flight.duration * 10) / 10))}>
+          Hele flyturen
+        </button>
       </div>
       <div className="row wrap">
         <label>

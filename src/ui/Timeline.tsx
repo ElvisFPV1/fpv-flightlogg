@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Flight, FlightEvent, FlightEventKind } from '../model/flight';
-import { EVENT_COLORS } from '../map/scene';
+import { EVENT_COLORS } from './eventColors';
 import { playback } from '../state/playback';
 import { fmtTime } from './format';
 
@@ -60,13 +60,23 @@ export function Timeline({ flight }: { flight: Flight }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const el = e.target as HTMLElement | null;
+      const slider = el?.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range';
+      if (e.metaKey || e.ctrlKey || e.altKey || (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && !slider)) return;
+      // Arrow keys belong to a focused slider, except the timeline itself, which would only move 0.01 s
+      if (slider && el !== sliderRef.current && e.code !== 'Space') return;
       if (e.code === 'Space') {
         e.preventDefault();
         playback.toggle();
-      } else if (e.code === 'ArrowRight') playback.seek(playback.t + (e.shiftKey ? 10 : 1));
-      else if (e.code === 'ArrowLeft') playback.seek(playback.t - (e.shiftKey ? 10 : 1));
+      } else if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
+        e.preventDefault();
+        playback.seek(playback.t + (e.code === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 10 : 1));
+      } else if (slider) {
+        return;
+      } else if (e.code === 'Home' || e.code === 'End') {
+        e.preventDefault();
+        playback.seek(e.code === 'Home' ? 0 : playback.duration);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -76,13 +86,13 @@ export function Timeline({ flight }: { flight: Flight }) {
   const withLabel = labelled(markers, dur);
   return (
     <div className="timeline">
-      <button className="play primary" onClick={() => playback.toggle()} title="Spill av / pause (mellomrom)">
+      <button className="play primary" onClick={() => playback.toggle()} title="Spill av / pause (mellomrom)" aria-label={playback.playing ? 'Pause' : 'Spill av'}>
         {playback.playing ? '❚❚' : '▶'}
       </button>
       <select value={playback.speed} onChange={(e) => playback.setSpeed(Number(e.target.value))} title="Avspillingshastighet">
         {SPEEDS.map((s) => (
           <option key={s} value={s}>
-            {s}×
+            {String(s).replace('.', ',')}×
           </option>
         ))}
       </select>
@@ -96,6 +106,7 @@ export function Timeline({ flight }: { flight: Flight }) {
           defaultValue={0}
           onPointerDown={() => setDragging(true)}
           onPointerUp={() => setDragging(false)}
+          onPointerCancel={() => setDragging(false)}
           onInput={(e) => playback.seek(Number((e.target as HTMLInputElement).value))}
           aria-label="Tidslinje"
         />

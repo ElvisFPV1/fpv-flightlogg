@@ -1,14 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useLogLoader } from './ui/useLogLoader';
-import { MapView } from './map/MapView';
 import { Timeline } from './ui/Timeline';
 import { Charts } from './charts/Charts';
 import { EventsPanel, ExportPanel, SettingsPanel, SummaryPanel } from './ui/Panels';
 import { HudOverlay } from './ui/HudOverlay';
-import { fmtBytes, fmtDate, FW_NAMES } from './ui/format';
+import { ErrorBoundary } from './ui/ErrorBoundary';
+import { fmtBytes, fmtDate, fmtTime, FW_NAMES } from './ui/format';
+import { resolveCraftKind } from './model/craftKind';
+import { useSettings } from './state/settings';
+import type { LogIndexEntry } from './parser/parser';
 import type { Flight } from './model/flight';
 import { CloseIcon } from './ui/icons';
 import exampleRoute from './assets/eksempel-flyrute.jpg';
+
+// Cesium is several MB, so the start page doesn't wait for it; it is fetched as soon as a file is on its way
+const loadMap = () => import('./map/MapView');
+const MapView = lazy(loadMap);
 
 type Tab = 'summary' | 'events' | 'export' | 'settings';
 
@@ -46,14 +53,26 @@ export default function App() {
   }, [loader.openFile]);
 
   const openPicker = () => inputRef.current?.click();
-  const { flight, entries } = loader;
+  const { flight: logged, entries } = loader;
+  const { craftOverrides } = useSettings();
+  const craftKind = logged ? resolveCraftKind(logged, craftOverrides) : 'quad';
+  // Summary, export and video see the chosen craft type; the map gets the log's own object
+  const flight = useMemo(() => (logged && logged.craftKind !== craftKind ? { ...logged, craftKind } : logged), [logged, craftKind]);
+
+  useEffect(() => {
+    if (loader.fileName) loadMap().catch(() => {}); // a failure is shown by the error boundary when the map is needed
+  }, [loader.fileName]);
+
+  useEffect(() => {
+    document.title = loader.fileName ? `${loader.fileName} – FPV Flightlogg` : 'FPV Flightlogg';
+  }, [loader.fileName]);
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">
+        <button className="brand" onClick={loader.close} title="Til startsiden">
           FPV <span>Flightlogg</span>
-        </div>
+        </button>
         {loader.fileName && <div className="file">{loader.fileName}</div>}
         {flight && entries.length > 1 && (
           <select
@@ -64,7 +83,7 @@ export default function App() {
           >
             {entries.map((e) => (
               <option key={e.index} value={e.index}>
-                Flytur {e.index + 1} · {fmtBytes(e.bytes)}
+                Flytur {e.index + 1} · {entrySize(e)}
                 {e.logStartDatetime ? ` · ${fmtDate(e.logStartDatetime)}` : ''}
               </option>
             ))}
@@ -100,7 +119,11 @@ export default function App() {
           </button>
         </div>
       )}
-      {loader.busy && <div className="banner busy">{loader.busy}</div>}
+      {loader.busy && (
+        <div className="banner busy" role="status">
+          {loader.busy}
+        </div>
+      )}
 
       {!loader.fileName && <Landing onOpen={openPicker} />}
 
@@ -111,30 +134,41 @@ export default function App() {
       {flight && (
         <main className="workspace">
           <section className="main-col">
-            <div className="viewport">
-              {flight.gps ? <MapView flight={flight} /> : <NoGps flight={flight} />}
+            <div className={`viewport${logged?.gps ? '' : ' compact'}`}>
+              {logged?.gps ? (
+                <ErrorBoundary
+                  title="Kartet kunne ikke startes"
+                  hint="3D-kartet trenger WebGL. Slå på maskinvareakselerasjon i nettleseren, eller last siden på nytt. Grafer, sammendrag og eksport virker uansett."
+                >
+                  <Suspense fallback={<div className="map-loading">Laster kart …</div>}>
+                    <MapView flight={logged} craftKind={craftKind} />
+                  </Suspense>
+                </ErrorBoundary>
+              ) : (
+                <NoGps flight={flight} />
+              )}
             </div>
             <Timeline flight={flight} />
-            <Charts flight={flight} />
+            <Charts key={flight.id} flight={flight} />
           </section>
-          <aside className="side">
+          <aside className="side" aria-label="Detaljer om flyturen">
             <nav className="tabs">
               {(
                 [
                   ['summary', 'Sammendrag'],
-                  ['events', `Hendelser (${flight.events.length})`],
+                  ['events', `Hendelser ${flight.events.length}`],
                   ['export', 'Eksport'],
                   ['settings', 'Innstillinger'],
                 ] as [Tab, string][]
               ).map(([id, label]) => (
-                <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>
+                <button key={id} className={tab === id ? 'active' : ''} aria-pressed={tab === id} onClick={() => setTab(id)}>
                   {label}
                 </button>
               ))}
             </nav>
             {tab === 'summary' && <SummaryPanel flight={flight} />}
             {tab === 'events' && <EventsPanel flight={flight} />}
-            {tab === 'export' && <ExportPanel flight={flight} />}
+            {tab === 'export' && <ExportPanel key={flight.id} flight={flight} />}
             {tab === 'settings' && <SettingsPanel />}
           </aside>
         </main>
@@ -179,7 +213,13 @@ function Landing({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+/** ArduPilot files are split by arm/disarm, so each flight has a length but no size of its own */
+function entrySize(e: LogIndexEntry) {
+  return e.tStartUs != null && e.tEndUs != null ? fmtTime((e.tEndUs - e.tStartUs) / 1e6, 0) : fmtBytes(e.bytes);
+}
+
 function FlightList({ entries, onSelect }: { entries: ReturnType<typeof useLogLoader>['entries']; onSelect: (i: number) => void }) {
+  const timed = entries.some((e) => e.tStartUs != null);
   return (
     <div className="flight-list">
       <h2>Fila inneholder {entries.length} flyturer</h2>
@@ -190,26 +230,30 @@ function FlightList({ entries, onSelect }: { entries: ReturnType<typeof useLogLo
             <th>Tidspunkt</th>
             <th>Fartøy</th>
             <th>Firmware</th>
-            <th>Størrelse</th>
+            <th>{timed ? 'Varighet' : 'Størrelse'}</th>
             <th>GPS-felt</th>
           </tr>
         </thead>
         <tbody>
           {entries.map((e) => (
             <tr key={e.index} onClick={() => onSelect(e.index)} className={e.bytes < 4000 ? 'tiny' : ''}>
-              <td>{e.index + 1}</td>
+              <td>
+                <button className="small" aria-label={`Åpne flytur ${e.index + 1}`}>
+                  {e.index + 1}
+                </button>
+              </td>
               <td>{fmtDate(e.logStartDatetime)}</td>
               <td>{e.craftName || '–'}</td>
               <td>
                 {FW_NAMES[e.firmwareType]} {e.firmwareVersion}
               </td>
-              <td>{fmtBytes(e.bytes)}</td>
+              <td>{entrySize(e)}</td>
               <td>{e.hasGpsFields ? 'ja' : 'nei'}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="muted small">Svært små logger (gråtonet) er ofte bare arming uten flyging.</p>
+      {!timed && <p className="muted small">Svært små logger (gråtonet) er ofte bare arming uten flyging.</p>}
     </div>
   );
 }

@@ -24,6 +24,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Tests that need the private flight logs are skipped here
+      - run: npm test
       - run: npm run build
         env:
           # Set under Settings → Secrets and variables → Actions. Restrict the token to

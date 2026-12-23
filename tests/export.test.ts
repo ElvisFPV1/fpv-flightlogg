@@ -17,6 +17,8 @@ describe.runIf(existsSync(file))('eksport', () => {
     const gpx = toGpx(f);
     expect((gpx.match(/<trkpt /g) ?? []).length).toBe(g.count);
     expect(gpx).toContain('<time>2022-02-05T21:39:');
+    // speed/course in Garmin's namespace: plain elements inside <extensions> are not valid GPX
+    expect(gpx).toMatch(/<gpxtpx:speed>\d+\.\d\d<\/gpxtpx:speed>/);
     expect(gpx).toMatch(/<ele>\d+\.\d<\/ele>/);
   });
   test('KML har gx:Track med like mange when og coord, KMZ pakker doc.kml', () => {

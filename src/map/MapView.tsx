@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { Flight } from '../model/flight';
+import { fixed } from '../ui/format';
 import { FlightScene, addBuildings, applyImagery, configureIon, createTerrain } from './scene';
 import { playback } from '../state/playback';
 import { getSettings, ionTokenOf, updateSettings, useSettings } from '../state/settings';
@@ -10,7 +11,8 @@ import { MapToolbar } from './MapToolbar';
 import { LayerPicker, MapControls } from './MapControls';
 import { CoordBox } from '../ui/CoordBox';
 
-export function MapView({ flight }: { flight: Flight }) {
+/** `craftKind` may be the user's choice; `flight` stays the log's own object so switching model doesn't rebuild the map. */
+export default function MapView({ flight, craftKind }: { flight: Flight; craftKind: Flight['craftKind'] }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const sceneRef = useRef<FlightScene | null>(null);
@@ -18,6 +20,8 @@ export function MapView({ flight }: { flight: Flight }) {
   const [ready, setReady] = useState(false);
   const [legend, setLegend] = useState<FlightScene['colorRange']>(null);
   const [error, setError] = useState<string | null>(null);
+  const craftRef = useRef(craftKind);
+  craftRef.current = craftKind;
   const layerKey = `${settings.baseLayer}|${settings.showLabels}|${ionTokenOf(settings)}`;
   const terrainKey = `${settings.useTerrain}|${settings.buildings !== 'off'}|${ionTokenOf(settings)}`;
   const buildingsKey = `${settings.buildings}|${ionTokenOf(settings)}`;
@@ -121,6 +125,7 @@ export function MapView({ flight }: { flight: Flight }) {
       const offset = await scene.groundOffset(getSettings().altitudeSource);
       if (cancelled) return;
       scene.settings = { ...getSettings(), altitudeOffset: offset };
+      scene.craftKind = craftRef.current;
       if (offset !== getSettings().altitudeOffset) updateSettings({ altitudeOffset: offset });
       scene.build();
       setLegend(scene.colorRange);
@@ -138,9 +143,10 @@ export function MapView({ flight }: { flight: Flight }) {
     const scene = sceneRef.current;
     if (!scene) return;
     scene.settings = settings;
+    scene.craftKind = craftKind;
     scene.build();
     setLegend(scene.colorRange);
-  }, [settings.altitudeSource, settings.altitudeOffset, settings.colorBy, settings.showGroundTrack]);
+  }, [settings.altitudeSource, settings.altitudeOffset, settings.colorBy, settings.showGroundTrack, settings.showCurtain, craftKind]);
 
   // Camera settings
   useEffect(() => {
@@ -158,6 +164,18 @@ export function MapView({ flight }: { flight: Flight }) {
     scene.update(playback.t);
   }, [settings.followDistance]);
 
+  // Keys 1-4 pick the camera
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && (el as HTMLInputElement).type !== 'range')) return;
+      const mode = ({ '1': 'free', '2': 'follow', '3': 'top', '4': 'fpv' } as const)[e.key as '1' | '2' | '3' | '4'];
+      if (mode) updateSettings({ cameraMode: mode });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   // Playback
   useEffect(() => playback.subscribe((t) => sceneRef.current?.update(t)), []);
 
@@ -166,6 +184,7 @@ export function MapView({ flight }: { flight: Flight }) {
       <div ref={containerRef} className="cesium-container" />
       <MapToolbar
         flight={flight}
+        craftKind={craftKind}
         onZoomRoute={() => {
           if (settings.cameraMode !== 'free') return;
           sceneRef.current?.zoomToRoute();
@@ -187,25 +206,27 @@ export function MapView({ flight }: { flight: Flight }) {
         <HudOverlay flight={flight} />
       </div>
       {error && (
-        <div className="map-error" onClick={() => setError(null)}>
+        <button className="map-error" onClick={() => setError(null)} title="Lukk">
           {error}
-        </div>
+        </button>
       )}
     </div>
   );
 }
 
 function Legend({ range }: { range: NonNullable<FlightScene['colorRange']> }) {
+  // Voltage spans a few volts, so whole numbers would hide the range
+  const digits = range.max - range.min < 10 ? 1 : 0;
   return (
     <div className="legend">
       <div className="legend-title">{range.label}</div>
       <div className="legend-bar" />
       <div className="legend-scale">
         <span>
-          {range.min.toFixed(0)} {range.unit}
+          {fixed(range.min, digits)} {range.unit}
         </span>
         <span>
-          {range.max.toFixed(0)} {range.unit}
+          {fixed(range.max, digits)} {range.unit}
         </span>
       </div>
     </div>

@@ -3,23 +3,13 @@
  * Used by both the interactive map and the video renderer.
  */
 import * as Cesium from 'cesium';
-import type { Flight, FlightEventKind } from '../model/flight';
+import type { Flight } from '../model/flight';
+import { EVENT_COLORS } from '../ui/eventColors';
 import { mainAt, routeColorValues, routeHeights, ramp, robustRange, sampleFlight, type FlightSample } from '../model/sample';
 import { getSettings, ionTokenOf, type Settings, type BaseLayer, type CameraMode, type AltitudeSource } from '../state/settings';
 import { controlNodes, droneModelUri, DISC_NODES, PROP_NODES } from './droneModel';
-import { lowerIndex } from '../model/math';
-
-export const EVENT_COLORS: Record<FlightEventKind, string> = {
-  arm: '#22c55e',
-  disarm: '#ef4444',
-  failsafe: '#f97316',
-  'failsafe-end': '#fbbf24',
-  mode: '#60a5fa',
-  rescue: '#e879f9',
-  resume: '#94a3b8',
-  imu: '#f43f5e',
-  end: '#ef4444',
-};
+import { interpAt, lowerIndex } from '../model/math';
+import { smoothTrack } from './smoothTrack';
 
 export async function createImagery(layer: BaseLayer, ionToken: string): Promise<Cesium.ImageryProvider> {
   switch (layer) {
@@ -109,10 +99,15 @@ export class FlightScene {
   viewer: Cesium.Viewer;
   flight: Flight;
   settings: Settings;
+  /** Model and FPV rules to use; may differ from the log's own guess */
+  craftKind: Flight['craftKind'];
   private route: Cesium.Primitive | null = null;
+  private curtain: Cesium.Primitive | null = null;
   private entities: Cesium.Entity[] = [];
   private drone: Cesium.Entity | null = null;
+  /** Drawn route: the GPS points with a smooth curve filled in between, and the time of each point */
   private positions: Cesium.Cartesian3[] = [];
+  private times: Float64Array = new Float64Array();
   private heights: Float32Array = new Float32Array();
   homeTerrainHeight = 0;
   colorRange: { min: number; max: number; unit: string; label: string } | null = null;
@@ -138,6 +133,7 @@ export class FlightScene {
     this.viewer = viewer;
     this.flight = flight;
     this.settings = settings;
+    this.craftKind = flight.craftKind;
     this.armChanges = flight.events
       .filter((e) => e.kind === 'arm' || e.kind === 'disarm')
       .map((e) => ({ t: e.t, armed: e.kind === 'arm' }))
@@ -222,7 +218,7 @@ export class FlightScene {
     // With Google photorealistic 3D the visible ground is the 3D tiles, not the terrain model
     if (getSettings().buildings === 'google') {
       try {
-        const exclude = [...(this.route ? [this.route] : []), ...this.entities];
+        const exclude = [...(this.route ? [this.route] : []), ...(this.curtain ? [this.curtain] : []), ...this.entities];
         const [c] = await this.viewer.scene.sampleHeightMostDetailed([Cesium.Cartographic.fromDegrees(g.lon[0], g.lat[0])], exclude);
         if (c?.height != null && Number.isFinite(c.height)) ground = c.height;
       } catch (e) {
@@ -259,23 +255,25 @@ export class FlightScene {
     const s = this.settings;
     this.heights = routeHeights(f, s.altitudeSource);
     const base = this.baseHeight();
-    this.positions = new Array(g.count);
+    const points: Cesium.Cartesian3[] = new Array(g.count);
     for (let k = 0; k < g.count; k++) {
-      this.positions[k] = Cesium.Cartesian3.fromDegrees(g.lon[k], g.lat[k], base + this.heights[k]);
+      points[k] = Cesium.Cartesian3.fromDegrees(g.lon[k], g.lat[k], base + this.heights[k]);
     }
+    ({ t: this.times, p: this.positions } = smoothTrack(g.t, points, (x, y, z) => new Cesium.Cartesian3(x, y, z)));
+    const count = this.positions.length;
     // Colours
     const cv = routeColorValues(f, s.colorBy);
-    const colors: Cesium.Color[] = new Array(g.count);
+    const colors: Cesium.Color[] = new Array(count);
     if (cv) {
       const [mn, mx] = robustRange(cv.values);
       this.colorRange = { min: mn, max: mx, unit: cv.unit, label: cv.label };
-      for (let k = 0; k < g.count; k++) {
-        const [r, gg, b] = ramp((cv.values[k] - mn) / (mx - mn));
+      for (let k = 0; k < count; k++) {
+        const [r, gg, b] = ramp((interpAt(g.t, cv.values, this.times[k]) - mn) / (mx - mn));
         colors[k] = new Cesium.Color(r, gg, b, 1);
       }
     } else {
       this.colorRange = null;
-      for (let k = 0; k < g.count; k++) colors[k] = Cesium.Color.fromCssColorString('#ffbb00');
+      for (let k = 0; k < count; k++) colors[k] = Cesium.Color.fromCssColorString('#ffbb00');
     }
     this.route = this.viewer.scene.primitives.add(
       new Cesium.Primitive({
@@ -292,9 +290,10 @@ export class FlightScene {
         asynchronous: false,
       }),
     );
+    if (s.showCurtain) this.addCurtain();
     // Ground track (shadow)
     if (s.showGroundTrack) {
-      const flat = this.positions.map((_, k) => Cesium.Cartesian3.fromDegrees(g.lon[k], g.lat[k], this.homeTerrainHeight));
+      const flat = Array.from(g.lon, (lon, k) => Cesium.Cartesian3.fromDegrees(lon, g.lat[k], this.homeTerrainHeight));
       const hasTerrain = !(this.viewer.terrainProvider instanceof Cesium.EllipsoidTerrainProvider);
       this.addEntity({
         polyline: {
@@ -343,7 +342,8 @@ export class FlightScene {
           outlineColor: Cesium.Color.BLACK,
           outlineWidth: 3,
           style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-          pixelOffset: new Cesium.Cartesian2(0, -16),
+          // Arm usually sits on top of the home marker, whose label is above it
+          pixelOffset: new Cesium.Cartesian2(0, e.kind === 'arm' ? 20 : -16),
           distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 3000),
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
         },
@@ -353,14 +353,45 @@ export class FlightScene {
     this.drone = this.addEntity({
       position: this.positions[0],
       model: {
-        uri: droneModelUri(f.craftKind),
+        uri: droneModelUri(this.craftKind),
         minimumPixelSize: 56,
         maximumScale: 400,
-        scale: f.craftKind === 'plane' ? 1.3 : 0.8,
-        nodeTransformations: new Cesium.PropertyBag(this.propTransforms(f.craftKind)),
+        scale: this.craftKind === 'plane' ? 1.3 : 0.8,
+        nodeTransformations: new Cesium.PropertyBag(this.propTransforms(this.craftKind)),
       },
     });
     if (this.lastSample) this.update(this.lastSample.t);
+  }
+
+  /** See-through wall from the route to the ground, which makes height readable from any angle */
+  private addCurtain() {
+    const ground = this.homeTerrainHeight;
+    const top: Cesium.Cartesian3[] = [];
+    let prev: Cesium.Cartesian3 | null = null;
+    for (const p of this.positions) {
+      // Points closer than 1 m add nothing but vertices
+      if (prev && Cesium.Cartesian3.distanceSquared(prev, p) < 1) continue;
+      top.push(p);
+      prev = p;
+    }
+    if (top.length < 2) return;
+    const carto = new Cesium.Cartographic();
+    const heights = top.map((p) => Cesium.Cartographic.fromCartesian(p, undefined, carto).height);
+    const geometry = Cesium.WallGeometry.createGeometry(
+      new Cesium.WallGeometry({ positions: top, minimumHeights: heights.map((h) => Math.min(h, ground)), vertexFormat: Cesium.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT }),
+    );
+    if (!geometry) return; // hovering on one spot gives no wall
+    this.curtain = this.viewer.scene.primitives.add(
+      new Cesium.Primitive({
+        geometryInstances: new Cesium.GeometryInstance({
+          geometry,
+          attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.fromCssColorString('#ffbb00').withAlpha(0.16)) },
+        }),
+        appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: true }),
+        asynchronous: false,
+        allowPicking: false,
+      }),
+    );
   }
 
   private addEntity(opts: Cesium.Entity.ConstructorOptions) {
@@ -374,6 +405,10 @@ export class FlightScene {
       this.viewer.scene.primitives.remove(this.route);
       this.route = null;
     }
+    if (this.curtain) {
+      this.viewer.scene.primitives.remove(this.curtain);
+      this.curtain = null;
+    }
     for (const e of this.entities) this.viewer.entities.remove(e);
     this.entities = [];
     this.drone = null;
@@ -383,9 +418,10 @@ export class FlightScene {
   positionAt(t: number): Cesium.Cartesian3 | null {
     const g = this.flight.gps;
     if (!g || this.positions.length === 0) return null;
-    const k = lowerIndex(g.t, t);
-    if (k >= g.count - 1 || t <= g.t[0]) return this.positions[Math.min(k, g.count - 1)];
-    const f = (t - g.t[k]) / (g.t[k + 1] - g.t[k] || 1);
+    const { times } = this;
+    const k = lowerIndex(times, t);
+    if (k >= times.length - 1 || t <= times[0]) return this.positions[k];
+    const f = (t - times[k]) / (times[k + 1] - times[k] || 1);
     return Cesium.Cartesian3.lerp(this.positions[k], this.positions[k + 1], f, new Cesium.Cartesian3());
   }
 
@@ -461,7 +497,19 @@ export class FlightScene {
   }
 
   private followHeading(s: FlightSample) {
-    return s.speed != null && s.speed > 3 && s.course != null && this.flight.attitude.source === 'gps' ? s.course : s.heading;
+    if (s.speed != null && s.speed > 3 && s.course != null && this.flight.attitude.source === 'gps') return s.course;
+    // Average over ±0.6 s so the camera doesn't jerk with every stick movement or flip. It is a pure function
+    // of time, so scrubbing and video export give the same picture as playback.
+    const { yaw } = this.flight.attitude;
+    let x = 0;
+    let y = 0;
+    for (let k = -6; k <= 6; k++) {
+      const a = Cesium.Math.toRadians(yaw[lowerIndex(this.flight.time, s.t + k * 0.1)] ?? 0);
+      const w = 7 - Math.abs(k);
+      x += w * Math.cos(a);
+      y += w * Math.sin(a);
+    }
+    return Math.hypot(x, y) > 1 ? Cesium.Math.toDegrees(Math.atan2(y, x)) : s.heading;
   }
 
   private applyCamera(pos: Cesium.Cartesian3, s: FlightSample) {
@@ -485,7 +533,7 @@ export class FlightScene {
           destination: pos,
           orientation: {
             heading: Cesium.Math.toRadians(s.heading),
-            pitch: Cesium.Math.toRadians(s.pitch + (this.flight.craftKind === 'quad' ? st.fpvUptilt : 0)),
+            pitch: Cesium.Math.toRadians(s.pitch + (this.craftKind === 'quad' ? st.fpvUptilt : 0)),
             roll: Cesium.Math.toRadians(s.roll),
           },
         });
@@ -613,6 +661,6 @@ export class FlightScene {
         best = k;
       }
     }
-    return best >= 0 ? g.t[best] : null;
+    return best >= 0 ? this.times[best] : null;
   }
 }

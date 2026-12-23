@@ -1,5 +1,6 @@
 /** Sample a flight at an arbitrary time (synchronising GPS rate with main log rate). */
 import type { Flight, Series } from './flight';
+import { modeAt } from './modes';
 import { interpAt, lowerIndex, resample } from './math';
 import type { AltitudeSource, ColorBy } from '../state/settings';
 
@@ -22,6 +23,7 @@ export interface FlightSample {
   mah: number | null;
   throttle: number | null;
   rssi: number | null;
+  mode: string | null;
 }
 
 export function findSeries(f: Flight, key: string): Series | undefined {
@@ -56,6 +58,7 @@ export function sampleFlight(f: Flight, t: number): FlightSample {
     mah: mainAt(f, 'mah', t),
     throttle: mainAt(f, 'throttle', t),
     rssi: mainAt(f, 'rssi', t),
+    mode: modeAt(f.modes, t),
   };
   if (g && g.count > 0) {
     s.lat = interpAt(g.t, g.lat, t);
@@ -85,12 +88,39 @@ function angleAt(t: ArrayLike<number>, a: ArrayLike<number>, x: number) {
 /** Height (m) of each GPS point relative to the chosen reference, before terrain offset. */
 export function routeHeights(f: Flight, source: AltitudeSource): Float32Array {
   const g = f.gps!;
-  if (source === 'gpsMsl') return g.altMsl;
+  if (source === 'gpsMsl') return smoothSteps(g.t, g.altMsl);
   if (source === 'baro') {
     const baro = findSeries(f, 'baroAlt') ?? findSeries(f, 'navAlt');
     if (baro) return resample(f.time, baro.values, g.t);
   }
-  return g.altRel;
+  return smoothSteps(g.t, g.altRel);
+}
+
+/**
+ * INAV logs GPS altitude in whole metres, which draws the route as a staircase. When every step is a whole
+ * metre, average over ±1 s for drawing. Finer altitudes are returned as they are, and so are the figures.
+ */
+export function smoothSteps(t: ArrayLike<number>, h: Float32Array): Float32Array {
+  const n = h.length;
+  for (let i = 1; i < n; i++) {
+    const d = h[i] - h[i - 1];
+    if (Math.abs(d - Math.round(d)) > 1e-3) return h;
+  }
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    let weight = 0;
+    for (let dir = -1; dir <= 1; dir += 2) {
+      for (let k = dir < 0 ? i : i + 1; k >= 0 && k < n; k += dir) {
+        const w = 1 - Math.abs(t[k] - t[i]);
+        if (w <= 0) break;
+        sum += w * h[k];
+        weight += w;
+      }
+    }
+    out[i] = sum / weight;
+  }
+  return out;
 }
 
 export function hasBaro(f: Flight) {
@@ -106,10 +136,13 @@ export function routeColorValues(f: Flight, by: ColorBy): { values: Float32Array
       for (let k = 0; k < g.count; k++) v[k] = g.speed[k] * 3.6;
       return { values: v, unit: 'km/t', label: 'Fart' };
     }
+    case 'sats':
+      return { values: g.numSat, unit: '', label: 'Satellitter' };
     case 'altitude':
       return { values: g.altRel, unit: 'm', label: 'Høyde over hjem' };
     case 'throttle':
     case 'vbat':
+    case 'current':
     case 'rssi': {
       const s = findSeries(f, by);
       if (!s) return null;

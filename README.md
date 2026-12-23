@@ -30,11 +30,13 @@ npm run preview    # server dist/ lokalt
 - Firmware og versjon gjenkjennes automatisk fra headeren.
 - Filer med flere flyturer viser en liste du kan velge fra.
 - Parseren leser I-, P-, G- (GPS), H- (GPS-hjem), S- (slow) og E-frames (events). Den kjører i en Web Worker.
+- Flymodus, failsafe-fase og hendelser tolkes med riktig bittabell for firmwareversjonen (Betaflight 4.0–4.5, 2025.12 og 2026.6, INAV 2.6–9.1, ArduPilot). Tabellene er hentet fra kildekoden til hver versjon.
 - Ødelagte frames hoppes over og telles. Hvis loggen ender i søppel (for eksempel full flash), kuttes halen automatisk og du får en advarsel.
 
 **3D-kart (CesiumJS)**
-- Flyruta vises som en 3D-linje, fargekodet etter fart, høyde, gass, batterispenning eller RSSI. Skyggen av ruta vises på bakken.
-- En dronemodell (quad, eller fly for INAV-fly) spilles av langs ruta. Den orienteres etter roll, pitch og heading.
+- Flyruta vises som en 3D-linje, fargekodet etter fart, høyde, gass, batterispenning, strøm, RSSI eller satellitter. Skyggen av ruta vises på bakken, og du kan slå på en gjennomsiktig vegg ned til bakken (under «Visning»).
+- Linja er en glatt kurve som går gjennom alle målte GPS-punkter. INAV-høyder (hele meter) glattes i kartet. Tall og eksport bruker alltid de rå punktene.
+- En modell av dronen eller flyet spilles av langs ruta. INAV og ArduPilot logger fartøystypen. Er den feil, velger du Drone eller Fly under «Visning», og valget huskes for det fartøyet. Den orienteres etter roll, pitch og heading.
 - Fire kameraer: fritt, følgekamera, ovenfra og FPV (med justerbar kameravinkel).
 - Hjem, arm/disarm, failsafe og GPS-rescue/RTH er markert på ruta.
 - Høyden kan hentes fra GPS over hjem, barometer eller rå GPS-høyde (moh.). Du kan justere den manuelt, eller trykke «Mot terreng».
@@ -45,10 +47,12 @@ npm run preview    # server dist/ lokalt
 
 **Analyse**
 - Sammendrag: flytid, distanse, maks- og snittfart, maks høyde, maks avstand, mAh, laveste spenning (også per celle), maks strøm og satellitter.
-- Grafer (uPlot) for høyde, fart, gass, spenning/strøm, RSSI, GPS, attitude, gyro, setpoint, PID, motorer og RC.
+- Grafer (uPlot) for høyde, fart, gass, spenning/strøm, RSSI, GPS, attitude, gyro, setpoint, PID, motorer, motor-RPM (Betaflight 4.5+) og RC.
+- Forbruk per km, energi (Wh), snittstrøm og tid i hver flymodus.
+- Når du zoomer i en graf, hentes alle målepunkter for utsnittet, og alle grafene viser samme tidsrom. Utsnittet følger avspillingen.
 - Grafene er synkronisert med kartet: klikk i en graf for å hoppe i kartet, og avspillingen vises som en strek i grafene.
 - Hendelsesliste med klikk-for-å-hoppe.
-- Tastatur: mellomrom spiller av/pauser, piltastene hopper 1 s, og med Shift hopper de 10 s.
+- Tastatur: mellomrom spiller av/pauser, piltastene hopper 1 s (10 s med Shift), Home/End går til start/slutt, og 1–4 velger kamera.
 
 **Eksport**
 - GPX (track med tid, høyde, fart og satellitter, pluss waypoints for events).
@@ -76,7 +80,8 @@ Enhetene er verifisert mot testloggene. GPS-høyden stemmer med baroen (korrelas
 
 - ArduPilot `.bin`: posisjon, attitude (ATT), batteri (BAT/CURR), gass (CTUN/RCOU), RSSI, flymodus, arm/disarm og failsafe (ERR). Én fil deles i flyturer etter arm/disarm. Testet mot ArduCopter 3.3 (offentlig SITL-logg) og syntetiske 4.x-meldinger.
 - ArduPilot `.tlog` (MAVLink v1/v2 fra Mission Planner/QGC): posisjon (GLOBAL_POSITION_INT, fix og satellitter fra GPS_RAW_INT), hjem (HOME_POSITION), attitude, gass (VFR_HUD), batteri (BATTERY_STATUS/SYS_STATUS), servo- og RC-kanaler, RSSI, baro (SCALED_PRESSURE), flymodus og arm/disarm fra heartbeat, og tekstmeldinger. Tiden er når bakkestasjonen mottok pakken, og raten er det telemetrien ble satt opp med (ofte 2–4 Hz). Bare meldinger fra fartøyet brukes, ikke fra bakkestasjonen. Testet mot en ekte ArduPlane 4.6.3-logg.
-- Testet mot Betaflight 4.2–4.3 og INAV 3.0. Nyere versjoner (BF 4.5/2025.x, INAV 7–8) bør testes med egne logger. Formatet er det samme, men feltlistene endres.
+- Testet mot Betaflight 4.2–4.3 og INAV 3.0. Nyere versjoner (BF 4.5/2025.12/2026.6, INAV 7–9) er kontrollert mot kildekoden, men ikke mot ekte logger.
+- INAV før 8.0 logger hvilke moduser som er valgt med bryter, ikke hvilke som faktisk er aktive.
 - Betaflight eldre enn 4.0: spenning og strøm kan ha andre enheter (du får en advarsel).
 - «GPS, rå (moh.)» bruker havnivåhøyde, mens Cesium bruker ellipsoidehøyde. Forskjellen (geoiden) er ca. 40 m i Norge. Bruk «Mot terreng» eller juster manuelt.
 - CSV-import er laget etter dokumentert format og ikke testet mot alle versjoner av Blackbox Explorer.

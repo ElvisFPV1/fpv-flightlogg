@@ -33,7 +33,7 @@ export function toGpx(f: Flight): string {
     pts.push(
       `      <trkpt lat="${g.lat[k].toFixed(7)}" lon="${g.lon[k].toFixed(7)}"><ele>${g.altMsl[k].toFixed(1)}</ele>` +
         `<time>${iso(start + g.t[k] * 1000)}</time><sat>${g.numSat[k]}</sat>` +
-        `<extensions><speed>${g.speed[k].toFixed(2)}</speed><course>${g.course[k].toFixed(1)}</course></extensions></trkpt>`,
+        `<extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>${g.speed[k].toFixed(2)}</gpxtpx:speed><gpxtpx:course>${g.course[k].toFixed(1)}</gpxtpx:course></gpxtpx:TrackPointExtension></extensions></trkpt>`,
     );
   }
   const wpts = f.events
@@ -41,11 +41,11 @@ export function toGpx(f: Flight): string {
     .map((e) => {
       const la = interpAt(g.t, g.lat, e.t);
       const lo = interpAt(g.t, g.lon, e.t);
-      return `  <wpt lat="${la.toFixed(7)}" lon="${lo.toFixed(7)}"><time>${iso(start + e.t * 1000)}</time><name>${esc(e.label)}</name></wpt>`;
+      return `  <wpt lat="${la.toFixed(7)}" lon="${lo.toFixed(7)}"><ele>${interpAt(g.t, g.altMsl, e.t).toFixed(1)}</ele><time>${iso(start + e.t * 1000)}</time><name>${esc(e.label)}</name></wpt>`;
     });
   if (f.home) wpts.unshift(`  <wpt lat="${f.home.lat.toFixed(7)}" lon="${f.home.lon.toFixed(7)}"><name>Hjem</name></wpt>`);
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="FPV Flightlogg" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="FPV Flightlogg" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2">
   <metadata><name>${esc(flightTitle(f))}</name><time>${iso(start)}</time></metadata>
 ${wpts.join('\n')}
   <trk>
@@ -89,8 +89,8 @@ export function toKml(f: Flight): string {
 <Document>
   <name>${esc(flightTitle(f))}</name>
   <description>${esc(f.firmwareRevision)}. Høyde: GPS (moh.).</description>
-  <Style id="track"><LineStyle><color>ff1a6aff</color><width>3</width></LineStyle><IconStyle><scale>1.2</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/airports.png</href></Icon></IconStyle></Style>
-  <Style id="path"><LineStyle><color>ff1a6aff</color><width>3</width></LineStyle><PolyStyle><color>401a6aff</color></PolyStyle></Style>
+  <Style id="track"><LineStyle><color>ff00bbff</color><width>3</width></LineStyle><IconStyle><scale>1.2</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/airports.png</href></Icon></IconStyle></Style>
+  <Style id="path"><LineStyle><color>ff00bbff</color><width>3</width></LineStyle><PolyStyle><color>4000bbff</color></PolyStyle></Style>
   <Style id="event"><IconStyle><color>ff00a5ff</color><Icon><href>http://maps.google.com/mapfiles/kml/shapes/caution.png</href></Icon></IconStyle></Style>
   <Style id="home"><IconStyle><color>ff00ff00</color><Icon><href>http://maps.google.com/mapfiles/kml/paddle/H.png</href></Icon></IconStyle></Style>
   <Schema id="fpv"><gx:SimpleArrayField name="speed" type="float"><displayName>Fart (km/t)</displayName></gx:SimpleArrayField><gx:SimpleArrayField name="altRel" type="float"><displayName>Høyde over hjem (m)</displayName></gx:SimpleArrayField></Schema>

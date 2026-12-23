@@ -1,12 +1,19 @@
 import { useMemo, useState } from 'react';
 import type { Flight } from '../model/flight';
-import { EVENT_COLORS } from '../map/scene';
+import { EVENT_COLORS } from './eventColors';
 import { playback } from '../state/playback';
 import { BUILTIN_ION_TOKEN, ionTokenOf, updateSettings, useSettings, type BaseLayer } from '../state/settings';
 import { fmtDist, fmtNum, fmtTime, FW_NAMES, fmtDate } from './format';
 import { csvColumns, toCsv, toGeoJson, toGpx, toKml, toKmz, FALLBACK_START } from '../export/formats';
 import { VideoExport } from './VideoExport';
 import { WarnIcon } from './icons';
+
+/** Seconds in each mode, longest first; empty when the whole flight was in one mode */
+function timePerMode(f: Flight): [string, number][] {
+  const sum = new Map<string, number>();
+  f.modes.forEach((m, i) => sum.set(m.label, (sum.get(m.label) ?? 0) + (f.modes[i + 1]?.t ?? f.duration) - m.t));
+  return sum.size > 1 ? [...sum].sort((a, b) => b[1] - a[1]) : [];
+}
 
 export function SummaryPanel({ flight }: { flight: Flight }) {
   const s = flight.summary;
@@ -32,11 +39,14 @@ export function SummaryPanel({ flight }: { flight: Flight }) {
       'Batteri',
       [
         ['Pakke', s.cells ? `${s.cells}S, start ${fmtNum(s.maxVoltage, 2, 'V')}` : dash],
-        ['Laveste spenning', s.minVoltage != null ? `${fmtNum(s.minVoltage, 2, 'V')}${s.cells ? ` · ${(s.minVoltage / s.cells).toFixed(2)} V/celle` : ''}` : dash],
-        ['Forbruk', s.mAhUsed ? fmtNum(s.mAhUsed, 0, 'mAh') : dash],
+        ['Laveste spenning', s.minVoltage != null ? `${fmtNum(s.minVoltage, 2, 'V')}${s.cells ? ` · ${fmtNum(s.minVoltage / s.cells, 2)} V/celle` : ''}` : dash],
+        ['Forbruk', s.mAhUsed ? `${fmtNum(s.mAhUsed, 0, 'mAh')}${s.energyWh ? ` · ${fmtNum(s.energyWh, 1, 'Wh')}` : ''}` : dash],
+        ['Forbruk per km', fmtNum(s.mAhPerKm, 0, 'mAh')],
+        ['Snittstrøm', fmtNum(s.avgCurrent, 1, 'A')],
         ['Maks strøm', s.maxCurrent ? fmtNum(s.maxCurrent, 0, 'A') : dash],
       ],
     ],
+    ['Tid per flymodus', timePerMode(flight).map(([label, t]) => [label, fmtTime(t, 0)])],
     ['GPS', [['Satellitter', s.minSats != null ? `${s.minSats}–${s.maxSats}` : dash]]],
   ];
   const distance = fmtDist(s.distance);
@@ -103,10 +113,12 @@ export function EventsPanel({ flight }: { flight: Flight }) {
     <div className="panel">
       <ul className="events">
         {flight.events.map((e, i) => (
-          <li key={i} onClick={() => playback.seek(e.t)}>
-            <span className="dot" style={{ background: EVENT_COLORS[e.kind] }} />
-            <span className="et">{fmtTime(e.t)}</span>
-            <span>{e.label}</span>
+          <li key={i}>
+            <button onClick={() => playback.seek(e.t)}>
+              <span className="dot" style={{ background: EVENT_COLORS[e.kind] }} />
+              <span className="et">{fmtTime(e.t)}</span>
+              <span>{e.label}</span>
+            </button>
           </li>
         ))}
       </ul>
@@ -125,7 +137,7 @@ function download(name: string, data: BlobPart, type: string) {
 }
 
 export function ExportPanel({ flight }: { flight: Flight }) {
-  const base = `${(flight.craftName || flight.fileName.replace(/\.[^.]+$/, '')).replace(/[^\w-]+/g, '_')}${flight.logIndex ? `_${flight.logIndex + 1}` : ''}`;
+  const base = `${(flight.craftName || flight.fileName.replace(/\.[^.]+$/, '')).replace(/[^\p{L}\p{N}_-]+/gu, '_')}${flight.logIndex ? `_${flight.logIndex + 1}` : ''}`;
   const cols = useMemo(() => csvColumns(flight), [flight]);
   const [selected, setSelected] = useState<string[]>(() =>
     cols.map((c) => c.key).filter((k) => ['lat', 'lon', 'gpsAltRel', 'gpsSpeed', 'throttle', 'vbat', 'current', 'mah', 'rssi', 'gpsSats', 'gpsDist'].includes(k)),

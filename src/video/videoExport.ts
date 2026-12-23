@@ -9,7 +9,7 @@ import type { Flight } from '../model/flight';
 import { ionTokenOf, type Settings } from '../state/settings';
 import { FlightScene, addBuildings, applyImagery, configureIon, createTerrain } from '../map/scene';
 import type { FlightSample } from '../model/sample';
-import { fmtDist, fmtTime } from '../ui/format';
+import { fmtDist, fmtNum, fmtTime } from '../ui/format';
 
 export interface VideoOptions {
   width: number;
@@ -77,7 +77,7 @@ export async function exportVideo(
   if (picker) {
     try {
       const handle = await picker({
-        suggestedName: `${(flight.craftName || 'flytur').replace(/[^\w-]+/g, '_')}_${width}x${height}.mp4`,
+        suggestedName: `${(flight.craftName || 'flytur').replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${width}x${height}.mp4`,
         types: [{ description: 'MP4-video', accept: { 'video/mp4': ['.mp4'] } }],
       });
       fileStream = await handle.createWritable();
@@ -253,9 +253,9 @@ function drawOverlays(
     const items: [string, string][] = [];
     if (s.speed != null) items.push(['FART', `${(s.speed * 3.6).toFixed(0)} km/t`]);
     const alt = s.altRel ?? s.baroAlt;
-    if (alt != null) items.push(['HØYDE', `${alt.toFixed(0)} m`]);
+    if (alt != null) items.push(['HØYDE', fmtNum(alt, 0, 'm')]);
     if (s.distHome != null) items.push(['AVSTAND', fmtDist(s.distHome)]);
-    if (s.vbat != null) items.push(['BATTERI', `${s.vbat.toFixed(1)} V`]);
+    if (s.vbat != null) items.push(['BATTERI', fmtNum(s.vbat, 1, 'V')]);
     if (s.current != null && s.current > 0) items.push(['STRØM', `${s.current.toFixed(0)} A`]);
     const boxW = 230 * u;
     const rowH = 58 * u;
@@ -282,7 +282,7 @@ function drawOverlays(
     ctx.fillStyle = '#fff';
     ctx.shadowColor = 'rgba(0,0,0,0.8)';
     ctx.shadowBlur = 6 * u;
-    ctx.fillText(`${f.craftName || 'FPV'}  ${fmtTime(s.t)}`, 36 * u, 50 * u);
+    ctx.fillText(`${f.craftName || 'FPV'}  ${fmtTime(s.t)}${s.mode ? `  ${s.mode}` : ''}`, 36 * u, 50 * u);
     ctx.restore();
   }
   if (minimap && s.lat != null && s.lon != null) {

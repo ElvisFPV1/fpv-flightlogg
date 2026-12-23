@@ -195,7 +195,8 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
   const vbatRaw = col('vbatLatest') ?? col('vbat');
   const vbat = add('vbat', 'Batterispenning', 'V', 'battery', vbatRaw, 0.01);
   const ampRaw = col('amperageLatest') ?? col('amperage');
-  const current = add('current', 'Strøm', 'A', 'battery', ampRaw, 0.01);
+  // The field is logged as 0 on boards without a current sensor
+  const current = add('current', 'Strøm', 'A', 'battery', ampRaw?.some((v) => v !== 0) ? ampRaw : null, 0.01);
   let mAh: Float32Array | null = null;
   if (current) {
     mAh = new Float32Array(main.count);

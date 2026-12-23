@@ -175,7 +175,14 @@ code {
   flex: none;
   min-height: 48px;
 }
-.brand {
+.brand,
+button.brand:hover:not(:disabled),
+button.brand:active:not(:disabled) {
+  color: var(--text);
+  background: none;
+  border: 0;
+  padding: 0;
+  transform: none;
   font-family: var(--font-head);
   font-size: var(--fs-md);
   font-weight: 600;
@@ -336,6 +343,9 @@ code {
   font-family: var(--mono);
   font-size: var(--fs-xs);
 }
+.flight-list td button {
+  min-width: 32px;
+}
 .flight-list tbody tr {
   cursor: pointer;
 }
@@ -364,6 +374,10 @@ code {
   min-height: 320px;
   flex: none;
 }
+.viewport.compact {
+  height: 260px;
+  min-height: 0;
+}
 .side {
   border-left: 1px solid var(--line);
   background: var(--panel);
@@ -384,7 +398,8 @@ code {
   color: var(--muted);
   border: 0;
   border-radius: 0;
-  padding: var(--s3) var(--s1);
+  padding: var(--s3) 2px;
+  font-size: 13px;
   border-bottom: 2px solid transparent;
   flex: 1 1 auto;
   white-space: nowrap;
@@ -478,14 +493,20 @@ table.stats td:last-child {
   margin: 0;
 }
 .events li {
+  border-bottom: 1px solid var(--line);
+}
+.events li button {
   display: flex;
   gap: var(--s2);
   align-items: center;
+  width: 100%;
   padding: var(--s2) var(--s1);
-  border-bottom: 1px solid var(--line);
-  cursor: pointer;
+  text-align: left;
+  font-weight: 400;
+  background: transparent;
+  border: 0;
 }
-.events li:hover {
+.events li button:hover:not(:disabled) {
   background: var(--raise);
 }
 .events .et {
@@ -663,6 +684,15 @@ table.stats td:last-child {
   font-size: var(--fs-xs);
   color: var(--muted);
 }
+.vp-row .seg {
+  justify-self: start;
+}
+.vp-check {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-sm);
+}
 .vp-inline {
   display: flex;
   align-items: center;
@@ -707,6 +737,12 @@ table.stats td:last-child {
   color: #d5dbe3;
   margin-top: 2px;
 }
+.osd-mode {
+  font-family: var(--mono);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1;
+}
 .osd-main {
   display: flex;
   gap: var(--s5);
@@ -722,8 +758,8 @@ table.stats td:last-child {
 }
 .osd-grid {
   display: grid;
-  grid-template-columns: repeat(3, max-content);
-  gap: var(--s2) var(--s5);
+  grid-template-columns: repeat(4, max-content);
+  gap: var(--s2) var(--s4);
 }
 .legend {
   position: absolute;
@@ -748,8 +784,17 @@ table.stats td:last-child {
   color: var(--muted);
   font-family: var(--mono);
 }
-.map-error {
+.map-loading {
   position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.map-error,
+button.map-error:hover:not(:disabled) {
+  position: absolute;
+  text-align: left;
   top: 56px;
   left: var(--s3);
   right: var(--s3);
@@ -943,13 +988,17 @@ button.chip.on {
   border-bottom-color: var(--accent);
 }
 .chips .hint {
-  color: var(--muted);
   font-size: var(--fs-xs);
   margin-left: auto;
+}
+.chips span.hint {
+  color: var(--muted);
   padding: var(--s2) 0;
 }
 .chart {
   position: relative;
+  isolation: isolate; /* keeps the play line under the sticky timeline */
+  overflow: hidden;
   margin-bottom: var(--s3);
   background: var(--panel);
   border: 1px solid var(--line);
@@ -973,6 +1022,7 @@ button.chip.on {
 }
 .play-line {
   position: absolute;
+  left: 0;
   top: 0;
   bottom: 0;
   width: 2px;
@@ -1002,8 +1052,37 @@ button.chip.on {
   }
 }
 @media (max-width: 900px) {
+  /* One scrolling page: map, timeline, details, charts */
+  .app {
+    height: auto;
+    min-height: 100%;
+  }
+  .topbar {
+    flex-wrap: wrap;
+    padding: var(--s2) var(--s3);
+  }
   .workspace {
-    grid-template-columns: 1fr;
+    display: block;
+  }
+  .main-col {
+    overflow: visible;
+  }
+  .viewport {
+    height: 64vh;
+    min-height: 420px;
+  }
+  .viewport.compact {
+    position: static;
+    height: auto;
+    min-height: 0;
+  }
+  .viewport.compact .no-gps {
+    position: static;
+    display: block;
+  }
+  .viewport.compact .hud {
+    position: static;
+    margin-top: var(--s4);
   }
   .side {
     border-left: 0;
@@ -1184,6 +1263,91 @@ button.small {
 .coord-flash {
   color: var(--ok);
   font-size: var(--fs-xs);
+}
+
+/* Phones: touch gestures replace the rotate pad, and the HUD keeps to what fits */
+@media (max-width: 700px) {
+  .map-toolbar {
+    top: var(--s2);
+    left: var(--s2);
+    right: 56px;
+    gap: var(--s1);
+  }
+  .map-toolbar .seg button {
+    padding: 6px var(--s2);
+  }
+  .alt-title,
+  .alt-slider,
+  .mc-pad,
+  .chips .hint {
+    display: none;
+  }
+  .alt-group {
+    padding: 3px;
+  }
+  .layer-picker {
+    top: var(--s2);
+    right: var(--s2);
+  }
+  .view-pop {
+    position: fixed;
+    top: auto;
+    left: var(--s2);
+    right: var(--s2);
+    width: auto;
+  }
+  .map-controls {
+    right: var(--s2);
+    bottom: 124px;
+  }
+  .legend {
+    right: var(--s2);
+    width: 128px;
+    padding: var(--s1) var(--s2);
+  }
+  .hud-stack {
+    left: var(--s2);
+    max-width: calc(100% - 156px);
+  }
+  .coord-actions .link:nth-child(2) {
+    display: none;
+  }
+  .osd-main {
+    gap: var(--s3);
+  }
+  .osd-main .osd-item,
+  .osd-grid .osd-item {
+    min-width: 0;
+  }
+  .osd-main .osd-v {
+    font-size: 16px;
+  }
+  .osd-grid {
+    grid-template-columns: repeat(3, max-content);
+    gap: var(--s1) var(--s3);
+  }
+  .osd-grid .osd-v {
+    font-size: var(--fs-xs);
+  }
+  .timeline {
+    flex-wrap: wrap;
+  }
+  .timeline .track {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .time {
+    margin-left: auto;
+  }
+  .flight-list {
+    padding: var(--s3);
+  }
+  .flight-list th:nth-child(4),
+  .flight-list td:nth-child(4),
+  .flight-list th:nth-child(6),
+  .flight-list td:nth-child(6) {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

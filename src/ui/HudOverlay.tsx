@@ -22,8 +22,10 @@ export function HudOverlay({ flight }: { flight: Flight }) {
         ['Høyde', fmtNum(s.altRel ?? s.baroAlt, 0, 'm')],
         ['Avstand', fmtDist(s.distHome)],
       ];
+      const cells = flight.summary.cells;
       const rest: [string, string][] = [
         ['Batteri', fmtNum(s.vbat, 2, 'V')],
+        ['Per celle', cells && s.vbat != null ? fmtNum(s.vbat / cells, 2, 'V') : '–'],
         ['Strøm', fmtNum(s.current, 1, 'A')],
         ['Forbruk', fmtNum(s.mah, 0, 'mAh')],
         ['Gass', fmtNum(s.throttle, 0, '%')],
@@ -34,6 +36,7 @@ export function HudOverlay({ flight }: { flight: Flight }) {
       const m = main.filter(([, v]) => v !== '–');
       const r = rest.filter(([, v]) => v !== '–');
       el.innerHTML =
+        (s.mode ? `<div class="osd-mode">${s.mode}</div>` : '') +
         (m.length ? `<div class="osd-main">${m.map(item).join('')}</div>` : '') + (r.length ? `<div class="osd-grid">${r.map(item).join('')}</div>` : '');
     };
     render(playback.t);
