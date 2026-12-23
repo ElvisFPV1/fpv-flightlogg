@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { withLogs } from './helpers/logs';
 import { existsSync, readFileSync } from 'node:fs';
 import { bfBoxes, inavCraftKind, inavModeField, modeAt, modeEvents, modeLabel, modeTrack, withoutLateLaunch } from '../src/model/modes';
 import { BF_FAILSAFE_PHASES, INAV_ACTIVE_MODES, INAV_BOXES } from '../src/model/names';
@@ -103,7 +104,7 @@ describe('Betaflight 2026.6', () => {
 });
 
 const berlin = new URL('../../testlogger/inav-3.0.1_gps_berlin_LOG00004.TXT', import.meta.url);
-describe.runIf(existsSync(berlin))('INAV 3.0.1: ekte flytur', () => {
+withLogs(existsSync(berlin), 'INAV 3.0.1: ekte flytur', () => {
   test('RTH, MANUAL og fly gjenkjennes riktig', () => {
     const data = new Uint8Array(readFileSync(berlin));
     const e = indexLogs(data)[0];

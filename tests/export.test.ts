@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { withLogs } from './helpers/logs';
 import { readFileSync, existsSync } from 'node:fs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { indexLogs, parseLog } from '../src/parser/parser';
@@ -7,7 +8,7 @@ import { toGpx, toKml, toKmz, toGeoJson, toCsv, csvColumns } from '../src/export
 
 const file = new URL('../../testlogger/bf-4.2.9_gps_3flyturer_btfl_001.bbl', import.meta.url);
 
-describe.runIf(existsSync(file))('eksport', () => {
+withLogs(existsSync(file), 'eksport', () => {
   const data = new Uint8Array(readFileSync(file));
   const e = indexLogs(data)[2];
   const f = buildFlight(parseLog(data, e), e, 'btfl_001.bbl');

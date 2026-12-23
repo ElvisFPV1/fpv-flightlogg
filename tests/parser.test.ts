@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { withLogs } from './helpers/logs';
 import { readFileSync, existsSync } from 'node:fs';
 import { indexLogs, parseLog } from '../src/parser/parser';
 import { buildFlight } from '../src/model/flight';
@@ -13,7 +14,7 @@ const flight = (f: string, i = 0) => {
   return buildFlight(parseLog(data, e), e, f);
 };
 
-describe.runIf(has('inav-3.0.1_gps_berlin_LOG00004.TXT'))('INAV 3.0.1 med GPS', () => {
+withLogs(has('inav-3.0.1_gps_berlin_LOG00004.TXT'), 'INAV 3.0.1 med GPS', () => {
   const f = flight('inav-3.0.1_gps_berlin_LOG00004.TXT');
   test('gjenkjenner firmware', () => {
     expect(f.firmwareType).toBe('inav');
@@ -78,7 +79,7 @@ describe.runIf(has('inav-3.0.1_gps_berlin_LOG00004.TXT'))('INAV 3.0.1 med GPS', 
   });
 });
 
-describe.runIf(has('bf-4.2.9_gps_3flyturer_btfl_001.bbl'))('Betaflight 4.2.9 med GPS, flere logger', () => {
+withLogs(has('bf-4.2.9_gps_3flyturer_btfl_001.bbl'), 'Betaflight 4.2.9 med GPS, flere logger', () => {
   test('tre logger i fila', () => {
     const idx = indexLogs(load('bf-4.2.9_gps_3flyturer_btfl_001.bbl'));
     expect(idx.length).toBe(3);
@@ -110,7 +111,7 @@ describe.runIf(has('bf-4.2.9_gps_3flyturer_btfl_001.bbl'))('Betaflight 4.2.9 med
   });
 });
 
-describe.runIf(has('bf-4.2.8_utengps_btfl_002.bbl'))('Betaflight uten GPS', () => {
+withLogs(has('bf-4.2.8_utengps_btfl_002.bbl'), 'Betaflight uten GPS', () => {
   const f = flight('bf-4.2.8_utengps_btfl_002.bbl');
   test('ingen GPS, men tydelig melding', () => {
     expect(f.gps).toBeNull();
@@ -119,13 +120,13 @@ describe.runIf(has('bf-4.2.8_utengps_btfl_002.bbl'))('Betaflight uten GPS', () =
   });
 });
 
-describe.runIf(has('bf-4.2.8_utengps_44logger_btfl_all.bbl'))('Mange logger i én fil', () => {
+withLogs(has('bf-4.2.8_utengps_44logger_btfl_all.bbl'), 'Mange logger i én fil', () => {
   test('44 logger', () => {
     expect(indexLogs(load('bf-4.2.8_utengps_44logger_btfl_all.bbl')).length).toBe(44);
   });
 });
 
-describe.runIf(has('bf-4.3.0_gpsfelt_utenhome_LOG00001.BFL'))('GPS-felt uten posisjoner', () => {
+withLogs(has('bf-4.3.0_gpsfelt_utenhome_LOG00001.BFL'), 'GPS-felt uten posisjoner', () => {
   const f = flight('bf-4.3.0_gpsfelt_utenhome_LOG00001.BFL');
   test('melding om manglende fix', () => {
     expect(f.gps).toBeNull();
@@ -133,7 +134,7 @@ describe.runIf(has('bf-4.3.0_gpsfelt_utenhome_LOG00001.BFL'))('GPS-felt uten pos
   });
 });
 
-describe.runIf(has('feil_odelagt_error-recovery.bbl'))('Ødelagt logg', () => {
+withLogs(has('feil_odelagt_error-recovery.bbl'), 'Ødelagt logg', () => {
   test('krasjer ikke, teller ødelagte frames', () => {
     const data = load('feil_odelagt_error-recovery.bbl');
     const e = indexLogs(data)[0];

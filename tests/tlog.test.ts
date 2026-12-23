@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { withLogs } from './helpers/logs';
 import { existsSync, readFileSync } from 'node:fs';
 import { decodeTlog, isRawMavlink, isTlog, readTlog } from '../src/parser/mavlink/tlog';
 import { isDataflash } from '../src/parser/ardupilot/dataflash';
@@ -160,7 +161,7 @@ describe('tlog: syntetisk', () => {
 });
 
 const REAL = 'ardupilot-plane-4.6.3.tlog';
-describe.runIf(has(REAL))('tlog: ekte ArduPlane 4.6.3 (Mission Planner)', () => {
+withLogs(has(REAL), 'tlog: ekte ArduPlane 4.6.3 (Mission Planner)', () => {
   const d = createDispatcher();
   const entries = has(REAL) ? d.open(REAL, load(REAL)).entries : [];
   test('tre flyturer etter arm/disarm', () => {
@@ -185,7 +186,7 @@ describe.runIf(has(REAL))('tlog: ekte ArduPlane 4.6.3 (Mission Planner)', () => 
   });
 });
 
-describe.runIf(has(REAL))('fly: rorutslag fra servoutganger', () => {
+withLogs(has(REAL), 'fly: rorutslag fra servoutganger', () => {
   const corr = (a: ArrayLike<number>, b: ArrayLike<number>) => {
     const n = Math.min(a.length, b.length);
     let ma = 0, mb = 0;
@@ -215,7 +216,7 @@ describe.runIf(has(REAL))('fly: rorutslag fra servoutganger', () => {
 
 // Same flying session as REAL, saved as a raw MAVLink stream (no time prefix) with a .bin name
 const RAW = 'ardupilot-plane-4.6.3-raa-mavlink.bin';
-describe.runIf(has(RAW) && has(REAL))('rå MAVLink: ekte ArduPlane 4.6.3 (samme økt som tlog)', () => {
+withLogs(has(RAW) && has(REAL), 'rå MAVLink: ekte ArduPlane 4.6.3 (samme økt som tlog)', () => {
   const d = createDispatcher();
   const ready = has(RAW) && has(REAL);
   const { entries, kind } = ready ? d.open(RAW, load(RAW)) : { entries: [], kind: null };

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { withLogs } from './helpers/logs';
 import { readFileSync, existsSync } from 'node:fs';
 import { decodeDataflash, isDataflash } from '../src/parser/ardupilot/dataflash';
 import { modernHeader, T } from './helpers/dfwriter';
@@ -11,7 +12,7 @@ const load = (f: string) => new Uint8Array(readFileSync(new URL(f, DIR)));
 const has = (f: string) => existsSync(new URL(f, DIR));
 const AP = 'ardupilot-copter-3.3_sitl_log171.bin';
 
-describe.runIf(has(AP))('dataflash: ArduCopter 3.3 (gammelt format)', () => {
+withLogs(has(AP), 'dataflash: ArduCopter 3.3 (gammelt format)', () => {
   const data = load(AP);
   const log = decodeDataflash(data);
   test('gjenkjennes som DataFlash, blackbox gjør ikke', () => {
@@ -73,7 +74,7 @@ describe('dataflash: syntetisk 4.x', () => {
   });
 });
 
-describe.runIf(has(AP))('meta: ArduCopter 3.3', () => {
+withLogs(has(AP), 'meta: ArduCopter 3.3', () => {
   const data = load(AP);
   const log = decodeDataflash(data);
   test('firmware og ramme', () => {
@@ -133,7 +134,7 @@ describe('meta: modusnavn og oppdeling', () => {
   });
 });
 
-describe.runIf(has(AP))('flight: ArduCopter 3.3', () => {
+withLogs(has(AP), 'flight: ArduCopter 3.3', () => {
   const data = load(AP);
   const log = decodeDataflash(data);
   const entry = indexArdupilot(log, data.length)[0];
