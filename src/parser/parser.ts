@@ -84,7 +84,7 @@ export interface ParsedLog {
   /** GPS frames, only stored while a valid GPS home is known */
   gps: GrowableFrames | null;
   /** GPS home positions as they were logged (raw 1e-7 degrees) */
-  homes: { time: number; lat: number; lon: number }[];
+  homes: { time: number; lat: number; lon: number; /** same unit as GPS_altitude, only logged by Betaflight 2025.12+ */ alt?: number }[];
   slow: GrowableFrames | null;
   events: LogEvent[];
   stats: {
@@ -535,6 +535,7 @@ export function parseLog(data: Uint8Array, entry: { start: number; end: number }
           time: lastMainTime,
           lat: gpsHomeHistory[1][H.index['GPS_home[0]']],
           lon: gpsHomeHistory[1][H.index['GPS_home[1]']],
+          alt: 'GPS_home[2]' in H.index ? gpsHomeHistory[1][H.index['GPS_home[2]']] : undefined,
         });
         return true;
       },

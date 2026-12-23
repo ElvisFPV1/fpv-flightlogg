@@ -162,7 +162,7 @@ describe('tlog: syntetisk', () => {
 const REAL = 'ardupilot-plane-4.6.3.tlog';
 describe.runIf(has(REAL))('tlog: ekte ArduPlane 4.6.3 (Mission Planner)', () => {
   const d = createDispatcher();
-  const { entries } = d.open(REAL, load(REAL));
+  const entries = has(REAL) ? d.open(REAL, load(REAL)).entries : [];
   test('tre flyturer etter arm/disarm', () => {
     expect(entries.length).toBe(3);
   });
@@ -217,9 +217,10 @@ describe.runIf(has(REAL))('fly: rorutslag fra servoutganger', () => {
 const RAW = 'ardupilot-plane-4.6.3-raa-mavlink.bin';
 describe.runIf(has(RAW) && has(REAL))('rå MAVLink: ekte ArduPlane 4.6.3 (samme økt som tlog)', () => {
   const d = createDispatcher();
-  const { entries, kind } = d.open(RAW, load(RAW));
+  const ready = has(RAW) && has(REAL);
+  const { entries, kind } = ready ? d.open(RAW, load(RAW)) : { entries: [], kind: null };
   const t = createDispatcher();
-  t.open(REAL, load(REAL));
+  if (ready) t.open(REAL, load(REAL));
   test('gjenkjennes og deles i de samme tre flyturene', () => {
     expect(kind).toBe('ardupilot');
     expect(entries.length).toBe(3);

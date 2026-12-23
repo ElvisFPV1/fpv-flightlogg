@@ -7,16 +7,8 @@ import type { ParsedLog, LogIndexEntry } from '../parser/parser';
 import { EVENT, versionAtLeast } from '../parser/parser';
 import { column, type FramesData } from '../parser/frames';
 import { estimateAttitude } from './imu';
-import {
-  BF_BOX_NAMES_4_5,
-  BF_BOX_NAMES_PRE_4_5,
-  BF_DISARM_REASONS,
-  BF_FAILSAFE_PHASES,
-  IGNORED_BOXES,
-  INAV_DISARM_REASONS,
-  INAV_FAILSAFE_PHASES,
-  INAV_FLIGHT_MODE_NAMES,
-} from './names';
+import { BF_DISARM_REASONS, BF_FAILSAFE_PHASES, INAV_DISARM_REASONS, INAV_FAILSAFE_PHASES } from './names';
+import { bfBoxes, inavCraftKind, inavModeField, modeEvents, modeTrack, withoutLateLaunch, type FlagSample, type ModeChange } from './modes';
 import { interpAt, haversine } from './math';
 
 export type SeriesGroup =
@@ -30,6 +22,7 @@ export type SeriesGroup =
   | 'setpoint'
   | 'pid'
   | 'motors'
+  | 'rpm'
   | 'rc'
   | 'attitude'
   | 'other';
@@ -80,6 +73,11 @@ export interface Summary {
   minSats: number | null;
   maxSats: number | null;
   cells: number | null;
+  /** mAh per km flown (needs GPS and a current sensor) */
+  mAhPerKm: number | null;
+  /** Wh taken from the battery */
+  energyWh: number | null;
+  avgCurrent: number | null;
 }
 
 export interface Flight {
@@ -104,6 +102,8 @@ export interface Flight {
   home: { lat: number; lon: number; altMsl: number } | null;
   attitude: { roll: Float32Array; pitch: Float32Array; yaw: Float32Array; source: 'logged' | 'estimated' | 'gps' };
   events: FlightEvent[];
+  /** Flight mode over time; empty when the log doesn't say */
+  modes: ModeChange[];
   summary: Summary;
   warnings: string[];
   stats: ParsedLog['stats'];
@@ -128,15 +128,26 @@ function corruptTailStart(parsed: ParsedLog): number | null {
   return n >= 50 ? c[i] - 50_000 : null;
 }
 
+/** How many of the ascending values are below x */
+function lowerCount(a: number[], x: number) {
+  let n = a.length;
+  while (n > 0 && a[n - 1] >= x) n--;
+  return n;
+}
+
 export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: string): Flight {
   const warnings: string[] = [];
   let main = parsed.main.compact();
   const cut = corruptTailStart(parsed);
+  let corrupt = parsed.stats.corruptFrames;
   if (cut != null) {
     let n = main.count;
     while (n > 0 && main.time[n - 1] >= cut) n--;
     if (n >= 2 && n < main.count) {
       const dropped = (main.time[main.count - 1] - main.time[n - 1]) / 1e6;
+      // Frames in the tail that was cut away say nothing about the part that is shown
+      const { corruptAt } = parsed.stats;
+      corrupt -= corruptAt.length - lowerCount(corruptAt, cut);
       main = { ...main, count: n, values: main.values.slice(0, n * main.stride), time: main.time.slice(0, n) };
       warnings.push(`Slutten av loggen (${dropped.toFixed(1)} s) var ødelagt og er kuttet bort.`);
     }
@@ -152,8 +163,8 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
       `Firmware ${parsed.firmwareRevision || 'ukjent'} er eldre enn Betaflight 4.0. Spenning/strøm kan ha andre enheter enn antatt.`,
     );
   }
-  if (parsed.stats.corruptFrames > 0) {
-    warnings.push(`${parsed.stats.corruptFrames} ødelagte frames ble hoppet over.`);
+  if (corrupt > 0) {
+    warnings.push(corrupt === 1 ? 'Én ødelagt frame ble hoppet over.' : `${corrupt} ødelagte frames ble hoppet over.`);
   }
   if (parsed.stats.truncated) {
     warnings.push('Loggen mangler "End of log"-markør (avkuttet, eller flashminnet ble fullt).');
@@ -231,6 +242,11 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
     if (!c) break;
     add(`motor${m}`, `Motor ${m + 1}`, '%', 'motors', c, 100 / (mMax - mMin), (-100 * mMin) / (mMax - mMin));
   }
+  // eRPM is logged as electrical RPM / 100 (bidirectional DShot, Betaflight 4.5+)
+  const poles = Number(parsed.headers['motor_poles']) || 14;
+  for (let m = 0; m < 8; m++) {
+    if (!add(`rpm${m}`, `RPM ${m + 1}`, 'o/min', 'rpm', col(`eRPM[${m}]`), 200 / poles)) break;
+  }
   for (let r = 0; r < 4; r++) {
     add(`rc${r}`, `RC ${['roll', 'pitch', 'yaw', 'gass'][r]}`, '', 'rc', col(`rcCommand[${r}]`));
   }
@@ -303,7 +319,8 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
     { key: 'pitch', label: 'Pitch', unit: '°', group: 'attitude', base: 'main', values: attitude.pitch },
   );
 
-  const events = buildEvents(parsed, t0, duration);
+  const slow = parsed.slow?.compact() ?? null;
+  const { events, modes } = buildEvents(parsed, slow, t0, duration);
   const summary = buildSummary({ time, duration, gps, vbat: vbat?.values ?? null, current: current?.values ?? null, mAh, headers: parsed.headers });
 
   return {
@@ -314,7 +331,7 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
     firmwareVersion: parsed.firmwareVersion,
     firmwareRevision: parsed.firmwareRevision,
     craftName: parsed.craftName,
-    craftKind: isInav && !main.names.includes('motor[1]') && main.names.includes('servo[0]') ? 'plane' : 'quad',
+    craftKind: detectCraftKind(isInav, main.names, slow),
     startDatetime: parsed.logStartDatetime,
     headers: parsed.headers,
     t0,
@@ -326,6 +343,7 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
     home,
     attitude,
     events,
+    modes,
     summary,
     warnings,
     stats: parsed.stats,
@@ -451,7 +469,9 @@ function buildGpsTrack(raw: FramesData, parsed: ParsedLog, t0: number, tEndUs: n
     const logged = parsed.homes.find((h) => h.lat !== 0 || h.lon !== 0);
     const homeLat = logged ? logged.lat / 1e7 : track.lat[0];
     const homeLon = logged ? logged.lon / 1e7 : track.lon[0];
-    home = { lat: homeLat, lon: homeLon, altMsl: track.altMsl[0] };
+    // Betaflight 2025.12+ also logs the home altitude; other firmwares only the position
+    const altMsl = logged?.alt != null ? logged.alt * altScale : track.altMsl[0];
+    home = { lat: homeLat, lon: homeLon, altMsl };
     for (let k = 0; k < n; k++) {
       track.altRel[k] = track.altMsl[k] - home.altMsl;
       track.distHome[k] = haversine(homeLat, homeLon, track.lat[k], track.lon[k]);
@@ -485,13 +505,19 @@ function alignYawToGps(time: Float64Array, yawRel: Float32Array, useGpsOnly: boo
   // Smooth offset over time (circular mean in a ±10 s window), then apply with interpolation
   const smoothT: number[] = [];
   const smoothO: number[] = [];
+  let lo = 0;
+  let hi = 0;
+  let sx = 0;
+  let sy = 0;
+  const rad = Math.PI / 180;
   for (const o of offsets) {
-    let sx = 0;
-    let sy = 0;
-    for (const p of offsets) {
-      if (Math.abs(p.t - o.t) > 10) continue;
-      sx += Math.cos((p.off * Math.PI) / 180);
-      sy += Math.sin((p.off * Math.PI) / 180);
+    for (; hi < offsets.length && offsets[hi].t <= o.t + 10; hi++) {
+      sx += Math.cos(offsets[hi].off * rad);
+      sy += Math.sin(offsets[hi].off * rad);
+    }
+    for (; offsets[lo].t < o.t - 10; lo++) {
+      sx -= Math.cos(offsets[lo].off * rad);
+      sy -= Math.sin(offsets[lo].off * rad);
     }
     smoothT.push(o.t);
     smoothO.push((Math.atan2(sy, sx) * 180) / Math.PI);
@@ -530,16 +556,26 @@ function interpAngleAt(t: Float64Array, a: Float32Array, x: number) {
   return wrap360(a[lo] + wrap180(a[hi] - a[lo]) * f);
 }
 
-function buildEvents(parsed: ParsedLog, t0: number, duration: number): FlightEvent[] {
+/** INAV logs the aircraft type; otherwise a craft with servos and at most one motor is taken for a plane */
+function detectCraftKind(isInav: boolean, names: string[], slow: FramesData | null): 'quad' | 'plane' {
+  const state = isInav && slow ? column(slow, 'stateFlags') : null;
+  const logged = state?.length ? inavCraftKind(state[Math.floor(state.length / 2)]) : null;
+  if (logged) return logged;
+  return !names.includes('motor[1]') && names.some((n) => n.startsWith('servo[')) ? 'plane' : 'quad';
+}
+
+function buildEvents(parsed: ParsedLog, slow: FramesData | null, t0: number, duration: number): { events: FlightEvent[]; modes: ModeChange[] } {
   const events: FlightEvent[] = [];
   const isInav = parsed.firmwareType === 'inav';
+  const tEnd = t0 + duration * 1e6;
   const rel = (us: number) => Math.min(duration, Math.max(0, (us - t0) / 1e6));
   events.push({ t: 0, kind: 'arm', label: 'Arm (loggstart)' });
-  const boxes = versionAtLeast(parsed.firmwareVersion, '4.5.0') ? BF_BOX_NAMES_4_5 : BF_BOX_NAMES_PRE_4_5;
+  const boxes = bfBoxes(parsed.firmwareVersion);
+  const bfFlags: FlagSample[] = [];
   let disarmed = false;
   for (const e of parsed.events) {
     if (e.time < t0 - 1e6 && e.type !== EVENT.LOG_END) continue;
-    if (e.time > t0 + duration * 1e6 + 1e6) continue;
+    if (e.time > tEnd + 1e6) continue;
     switch (e.type) {
       case EVENT.DISARM: {
         const r = e.data.reason as number;
@@ -550,17 +586,12 @@ function buildEvents(parsed: ParsedLog, t0: number, duration: number): FlightEve
       }
       case EVENT.FLIGHT_MODE: {
         if (isInav) break; // INAV modes come from slow frames below
-        const nf = e.data.newFlags as number;
-        const lf = e.data.lastFlags as number;
-        const changed = (nf ^ lf) >>> 0;
-        for (let b = 0; b < 32; b++) {
-          if (!(changed & (1 << b))) continue;
-          const name = boxes[b] ?? `BOX${b}`;
-          if (IGNORED_BOXES.has(name) || name === 'ARM') continue;
-          const on = !!(nf & (1 << b));
-          const kind: FlightEventKind = name === 'GPSRESCUE' && on ? 'rescue' : name === 'FAILSAFE' && on ? 'failsafe' : 'mode';
-          events.push({ t: rel(e.time), kind, label: `${name} ${on ? 'på' : 'av'}` });
-        }
+        const next = e.data.newFlags as number;
+        const prev = e.data.lastFlags as number;
+        const t = rel(e.time);
+        if (!bfFlags.length) bfFlags.push({ t: 0, flags: prev });
+        bfFlags.push({ t, flags: next });
+        events.push(...modeEvents(prev, next, t, boxes));
         break;
       }
       case EVENT.LOGGING_RESUME:
@@ -571,45 +602,34 @@ function buildEvents(parsed: ParsedLog, t0: number, duration: number): FlightEve
         break;
     }
   }
-  // Slow frames: failsafe phase (+ INAV flight modes)
-  const slow = parsed.slow?.compact();
+  let modes: ModeChange[] = [];
+  // Slow frames: failsafe phase and mode flags
   if (slow && slow.count > 0) {
     const fsCol = column(slow, 'failsafePhase');
-    const fmCol = isInav ? column(slow, 'flightModeFlags') : null;
     const phases = isInav ? INAV_FAILSAFE_PHASES : BF_FAILSAFE_PHASES;
     let lastFs = 0;
-    let lastFm = fmCol ? fmCol[0] : 0;
-    for (let i = 0; i < slow.count; i++) {
-      if (slow.time[i] > t0 + duration * 1e6) break;
+    for (let i = 0; fsCol && i < slow.count && slow.time[i] <= tEnd; i++) {
+      const fs = fsCol[i];
+      if (fs < 0 || fs >= 16 || fs === lastFs) continue;
       const t = rel(slow.time[i]);
-      if (fsCol) {
-        const fs = fsCol[i];
-        if (fs >= 0 && fs < 16 && fs !== lastFs) {
-          if (lastFs === 0) events.push({ t, kind: 'failsafe', label: `Failsafe: ${phases[fs] ?? fs}` });
-          else if (fs === 0) events.push({ t, kind: 'failsafe-end', label: 'Failsafe over' });
-          else events.push({ t, kind: 'failsafe', label: `Failsafe: ${phases[fs] ?? fs}` });
-          lastFs = fs;
-        }
-      }
-      if (fmCol) {
-        const fm = fmCol[i] >>> 0;
-        const changed = (fm ^ lastFm) >>> 0;
-        if (changed && changed < 1 << 20) {
-          for (let b = 0; b < INAV_FLIGHT_MODE_NAMES.length; b++) {
-            if (!(changed & (1 << b))) continue;
-            const name = INAV_FLIGHT_MODE_NAMES[b];
-            const on = !!(fm & (1 << b));
-            const kind: FlightEventKind = name === 'NAV RTH' && on ? 'rescue' : name === 'FAILSAFE' && on ? 'failsafe' : 'mode';
-            events.push({ t, kind, label: `${name} ${on ? 'på' : 'av'}` });
-          }
-        }
-        lastFm = fm;
-      }
+      if (fs === 0) events.push({ t, kind: 'failsafe-end', label: 'Failsafe over' });
+      else events.push({ t, kind: 'failsafe', label: `Failsafe: ${phases[fs] ?? fs}` });
+      lastFs = fs;
+    }
+    const { field, names } = isInav ? inavModeField(slow.names) : { field: 'flightModeFlags', names: boxes };
+    const flags = column(slow, field);
+    if (flags) {
+      const samples: FlagSample[] = [];
+      for (let i = 0; i < slow.count && slow.time[i] <= tEnd; i++) samples.push({ t: rel(slow.time[i]), flags: flags[i] >>> 0 });
+      // Betaflight logs switch changes as events too, with better timing
+      if (isInav) for (let i = 1; i < samples.length; i++) events.push(...modeEvents(samples[i - 1].flags, samples[i].flags, samples[i].t, names));
+      modes = modeTrack(isInav && field === 'flightModeFlags' ? withoutLateLaunch(samples) : samples, names);
     }
   }
+  if (bfFlags.length) modes = modeTrack(bfFlags, boxes);
   if (!disarmed) events.push({ t: duration, kind: 'end', label: 'Loggslutt' });
   events.sort((a, b) => a.t - b.t);
-  return events;
+  return { events, modes };
 }
 
 export function buildSummary(p: {
@@ -636,6 +656,9 @@ export function buildSummary(p: {
     minSats: null,
     maxSats: null,
     cells: null,
+    mAhPerKm: null,
+    energyWh: null,
+    avgCurrent: null,
   };
   const g = p.gps;
   if (g && g.count > 1) {
@@ -664,9 +687,9 @@ export function buildSummary(p: {
   }
   if (p.vbat) {
     // Use a 1 s moving median-ish (percentile) to avoid single-sample spikes
-    const v = Array.from(p.vbat).filter((x) => x > 1);
+    const v = p.vbat.filter((x) => x > 1);
     if (v.length) {
-      v.sort((a, b) => a - b);
+      v.sort();
       s.minVoltage = v[Math.floor(v.length * 0.002)];
       s.maxVoltage = v[Math.floor(v.length * 0.998)];
       const cellsHeader = p.headers['vbatcellvoltage'];
@@ -678,6 +701,15 @@ export function buildSummary(p: {
   }
   if (p.current) s.maxCurrent = maxOf(p.current);
   if (p.mAh) s.mAhUsed = p.mAh[p.mAh.length - 1];
+  if (p.mAh && s.mAhUsed && s.mAhUsed > 0) {
+    if (s.distance != null && s.distance >= 200) s.mAhPerKm = s.mAhUsed / (s.distance / 1000);
+    if (p.duration > 0) s.avgCurrent = (s.mAhUsed * 3.6) / p.duration;
+    if (p.vbat) {
+      let wh = 0;
+      for (let i = 1; i < p.mAh.length; i++) wh += ((p.mAh[i] - p.mAh[i - 1]) / 1000) * p.vbat[i];
+      s.energyWh = wh;
+    }
+  }
   return s;
 }
 

@@ -7,6 +7,7 @@ import type { LogIndexEntry } from '../parser/parser';
 import { apFirmware, EV, FAILSAFE_SUBSYS, modeName } from '../parser/ardupilot/meta';
 import { buildSummary, gpsSeries, type Flight, type FlightEvent, type GpsTrack, type Series, type SeriesGroup } from './flight';
 import { haversine, resample } from './math';
+import type { ModeChange } from './modes';
 
 const RESCUE_MODES = new Set(['RTL', 'SMART_RTL', 'QRTL']);
 
@@ -171,7 +172,8 @@ export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName:
   }
 
   // Motors (% of 1000..2000 µs), RC input
-  for (let c = 1; c <= 4; c++) add(`motor${c - 1}`, `Motor ${c}`, '%', 'motors', rcou, field(rcou, `C${c}`, `Ch${c}`), 0.1, -100);
+  const outName = fw.vehicle === 'plane' ? 'Servo' : 'Motor';
+  for (let c = 1; c <= 4; c++) add(`motor${c - 1}`, `${outName} ${c}`, '%', 'motors', rcou, field(rcou, `C${c}`, `Ch${c}`), 0.1, -100);
   const rcin = M.RCIN;
   const rcNames = ['roll', 'pitch', 'gass', 'yaw'];
   for (let c = 1; c <= 4; c++) add(`rc${c - 1}`, `RC ${rcNames[c - 1]}`, 'µs', 'rc', rcin, field(rcin, `C${c}`, `Ch${c}`));
@@ -186,7 +188,7 @@ export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName:
     { key: 'pitch', label: 'Pitch', unit: '°', group: 'attitude', base: 'main', values: pitch },
   );
 
-  const events = buildEvents(log, fw.vehicle, lo, hi, rel, duration);
+  const { events, modes } = buildEvents(log, fw.vehicle, lo, hi, rel, duration);
 
   const summary = buildSummary({
     time,
@@ -218,6 +220,7 @@ export function buildArdupilotFlight(log: DfLog, entry: LogIndexEntry, fileName:
     home,
     attitude: { roll, pitch, yaw, source: 'logged' },
     events,
+    modes,
     summary,
     warnings,
     stats: {
@@ -353,7 +356,7 @@ function findHome(log: DfLog, lo: number, hi: number, track: GpsTrack, t0: numbe
   return { lat: track.lat[j], lon: track.lon[j], altMsl: track.altMsl[j] };
 }
 
-function buildEvents(log: DfLog, vehicle: ReturnType<typeof apFirmware>['vehicle'], lo: number, hi: number, rel: (us: number) => number, duration: number): FlightEvent[] {
+function buildEvents(log: DfLog, vehicle: ReturnType<typeof apFirmware>['vehicle'], lo: number, hi: number, rel: (us: number) => number, duration: number): { events: FlightEvent[]; modes: ModeChange[] } {
   const events: FlightEvent[] = [];
   const clamp = (t: number) => Math.min(duration, Math.max(0, t));
   const inWin = (t: number) => t >= lo && t <= hi;
@@ -372,12 +375,16 @@ function buildEvents(log: DfLog, vehicle: ReturnType<typeof apFirmware>['vehicle
     }
   }
   const mode = log.messages.MODE;
+  const modes: ModeChange[] = [];
   if (mode) {
     for (let i = 0; i < mode.count; i++) {
       const t = mode.timeUs[i];
-      if (!inWin(t)) continue;
       const num = mode.num.ModeNum?.[i] ?? mode.num.Mode[i];
       const name = modeName(vehicle, num);
+      // The mode set before this flight started still applies at t = 0
+      if (t < lo) modes[0] = { t: 0, label: name };
+      if (!inWin(t)) continue;
+      if (modes[modes.length - 1]?.label !== name) modes.push({ t: clamp(rel(t)), label: name });
       events.push({ t: clamp(rel(t)), kind: RESCUE_MODES.has(name) ? 'rescue' : 'mode', label: name });
     }
   }
@@ -394,5 +401,5 @@ function buildEvents(log: DfLog, vehicle: ReturnType<typeof apFirmware>['vehicle
   }
   if (!disarmed) events.push({ t: duration, kind: 'end', label: 'Loggslutt' });
   events.sort((a, b) => a.t - b.t);
-  return events;
+  return { events, modes };
 }

@@ -17,12 +17,13 @@ export const GROUP_LABELS: Record<SeriesGroup, string> = {
   setpoint: 'Setpoint',
   pid: 'PID',
   motors: 'Motorer',
+  rpm: 'Motor-RPM',
   rc: 'RC-kommandoer',
   attitude: 'Attitude',
   other: 'Annet',
 };
 
-const GROUP_ORDER: SeriesGroup[] = ['altitude', 'speed', 'throttle', 'battery', 'link', 'gps', 'attitude', 'gyro', 'setpoint', 'pid', 'motors', 'rc'];
+const GROUP_ORDER: SeriesGroup[] = ['altitude', 'speed', 'throttle', 'battery', 'link', 'gps', 'attitude', 'gyro', 'setpoint', 'pid', 'motors', 'rpm', 'rc'];
 
 const AXIS_FONT = '11px "JetBrains Mono", ui-monospace, monospace';
 const AXIS_LABEL_FONT = '500 12px Barlow, system-ui, sans-serif';
