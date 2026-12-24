@@ -5,9 +5,13 @@ import { Charts } from './charts/Charts';
 import { EventsPanel, ExportPanel, SettingsPanel, SummaryPanel } from './ui/Panels';
 import { HudOverlay } from './ui/HudOverlay';
 import { ErrorBoundary } from './ui/ErrorBoundary';
-import { fmtBytes, fmtDate, fmtTime, FW_NAMES } from './ui/format';
+import { fmtBytes, fmtDate, fmtDist, fmtTime, FW_NAMES } from './ui/format';
 import { resolveCraftKind } from './model/craftKind';
 import { useSettings } from './state/settings';
+import { updateSettings } from './state/settings';
+import { dvr, isVideoFile, useDvr } from './state/dvr';
+import { recent, type RecentInfo } from './state/recent';
+import { DvrView } from './ui/DvrView';
 import type { LogIndexEntry } from './parser/parser';
 import type { Flight } from './model/flight';
 import { CloseIcon } from './ui/icons';
@@ -17,6 +21,8 @@ import exampleRoute from './assets/eksempel-flyrute.jpg';
 const loadMap = () => import('./map/MapView');
 const MapView = lazy(loadMap);
 
+const AnalysisView = lazy(() => import('./analysis/AnalysisView'));
+
 type Tab = 'summary' | 'events' | 'export' | 'settings';
 
 export default function App() {
@@ -24,6 +30,9 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [tab, setTab] = useState<Tab>('summary');
+
+  const hasFlight = useRef(false);
+  const video = useDvr();
 
   // Drag and drop anywhere
   useEffect(() => {
@@ -40,7 +49,10 @@ export default function App() {
       e.preventDefault();
       setDragOver(false);
       const f = e.dataTransfer?.files?.[0];
-      if (f) loader.openFile(f);
+      if (!f) return;
+      // A video belongs to the flight that is open
+      if (isVideoFile(f) && hasFlight.current) dvr.open(f);
+      else loader.openFile(f);
     };
     window.addEventListener('dragover', over);
     window.addEventListener('dragleave', leave);
@@ -54,7 +66,8 @@ export default function App() {
 
   const openPicker = () => inputRef.current?.click();
   const { flight: logged, entries } = loader;
-  const { craftOverrides } = useSettings();
+  hasFlight.current = !!logged;
+  const { craftOverrides, lowerView } = useSettings();
   const craftKind = logged ? resolveCraftKind(logged, craftOverrides) : 'quad';
   // Summary, export and video see the chosen craft type; the map gets the log's own object
   const flight = useMemo(() => (logged && logged.craftKind !== craftKind ? { ...logged, craftKind } : logged), [logged, craftKind]);
@@ -62,6 +75,13 @@ export default function App() {
   useEffect(() => {
     if (loader.fileName) loadMap().catch(() => {}); // a failure is shown by the error boundary when the map is needed
   }, [loader.fileName]);
+
+  useEffect(() => {
+    if (logged) dvr.setFlight(logged.id);
+  }, [logged]);
+
+  // Another file is another flying session, so its video is of no use any more
+  useEffect(() => dvr.close, [loader.fileName]);
 
   useEffect(() => {
     document.title = loader.fileName ? `${loader.fileName} – FPV Flightlogg` : 'FPV Flightlogg';
@@ -125,7 +145,7 @@ export default function App() {
         </div>
       )}
 
-      {!loader.fileName && <Landing onOpen={openPicker} />}
+      {!loader.fileName && <Landing onOpen={openPicker} onFile={loader.openFile} />}
 
       {loader.fileName && !flight && entries.length > 1 && !loader.busy && (
         <FlightList entries={entries} onSelect={loader.select} />
@@ -134,7 +154,8 @@ export default function App() {
       {flight && (
         <main className="workspace">
           <section className="main-col">
-            <div className={`viewport${logged?.gps ? '' : ' compact'}`}>
+            <div className={`viewport${logged?.gps ? '' : ' compact'}${video ? ' split' : ''}`}>
+              <div className="view-cell">
               {logged?.gps ? (
                 <ErrorBoundary
                   title="Kartet kunne ikke startes"
@@ -147,9 +168,29 @@ export default function App() {
               ) : (
                 <NoGps flight={flight} />
               )}
+              </div>
+              {video && <DvrView video={video} />}
             </div>
             <Timeline flight={flight} />
-            <Charts key={flight.id} flight={flight} />
+            <div className="lower-tabs" role="group" aria-label="Visning under tidslinja">
+              <button className={lowerView === 'charts' ? 'active' : ''} aria-pressed={lowerView === 'charts'} onClick={() => updateSettings({ lowerView: 'charts' })}>
+                Grafer
+              </button>
+              <button className={lowerView === 'analysis' ? 'active' : ''} aria-pressed={lowerView === 'analysis'} onClick={() => updateSettings({ lowerView: 'analysis' })}>
+                Analyse
+              </button>
+            </div>
+            {lowerView === 'analysis' ? (
+              <div className="lower-body">
+              <ErrorBoundary key={flight.id} title="Analysen feilet" hint="Prøv å laste siden på nytt. Resten av appen virker som før.">
+                <Suspense fallback={<div className="empty">Laster analyse …</div>}>
+                  <AnalysisView flight={flight} />
+                </Suspense>
+              </ErrorBoundary>
+              </div>
+            ) : (
+              <Charts key={flight.id} flight={flight} />
+            )}
           </section>
           <aside className="side" aria-label="Detaljer om flyturen">
             <nav className="tabs">
@@ -174,12 +215,54 @@ export default function App() {
         </main>
       )}
 
-      {dragOver && <div className="drop-overlay">Slipp loggfila her</div>}
+      {dragOver && <div className="drop-overlay">{flight ? 'Slipp en logg, eller en video fra flyturen' : 'Slipp loggfila her'}</div>}
     </div>
   );
 }
 
-function Landing({ onOpen }: { onOpen: () => void }) {
+function RecentLogs({ onFile }: { onFile: (f: File) => void }) {
+  const [rows, setRows] = useState<RecentInfo[]>([]);
+  const refresh = () => recent.list().then(setRows);
+  useEffect(() => void refresh(), []);
+  if (!rows.length) return null;
+  return (
+    <section className="recent">
+      <header>
+        <h2>Siste logger</h2>
+        <button className="link" onClick={() => recent.clear().then(refresh)}>
+          Tøm lista
+        </button>
+      </header>
+      <ul>
+        {rows.map((r) => (
+          <li key={r.id}>
+            <button className="recent-open" onClick={() => recent.file(r.id).then((f) => (f ? onFile(f) : refresh()))}>
+              <span className="recent-name">{r.name}</span>
+              <span className="muted small">
+                {[
+                  r.craft,
+                  r.date && fmtDate(r.date),
+                  r.flights > 1 && `${r.flights} flyturer`,
+                  r.duration && fmtTime(r.duration, 0),
+                  r.distance && fmtDist(r.distance),
+                  fmtBytes(r.size),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </button>
+            <button className="close" onClick={() => recent.remove(r.id).then(refresh)} aria-label={`Fjern ${r.name} fra lista`} title="Fjern fra lista">
+              <CloseIcon />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="muted small">Kopier som bare ligger i denne nettleseren.</p>
+    </section>
+  );
+}
+
+function Landing({ onOpen, onFile }: { onOpen: () => void; onFile: (f: File) => void }) {
   return (
     <main className="landing">
       <div className="landing-text">
@@ -196,6 +279,7 @@ function Landing({ onOpen }: { onOpen: () => void }) {
           </button>
           <span className="muted">eller dra fila inn i vinduet</span>
         </div>
+        <RecentLogs onFile={onFile} />
         <dl className="landing-facts">
           <dt>Filer</dt>
           <dd>.bbl, .bfl og .txt fra Betaflight/INAV, .bin, .tlog og .rlog fra ArduPilot, eller CSV fra Blackbox Explorer</dd>

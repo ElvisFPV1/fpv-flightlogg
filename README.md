@@ -50,6 +50,12 @@ npm run preview    # server dist/ lokalt
 - Grafer (uPlot) for høyde, fart, gass, spenning/strøm, RSSI, GPS, attitude, gyro, setpoint, PID, motorer, motor-RPM (Betaflight 4.5+) og RC.
 - Forbruk per km, energi (Wh), snittstrøm og tid i hver flymodus.
 - Når du zoomer i en graf, hentes alle målepunkter for utsnittet, og alle grafene viser samme tidsrom. Utsnittet følger avspillingen.
+- **Analyse** (fanen ved siden av Grafer): step response per akse, gyrostøy som spektrum og etter gass, motorbalanse og forbruk etter fart. Gyrostøy krever minst 200 målinger i sekundet. Ufiltrert gyro vises når den er logget (Betaflight 4.5+, INAV med gyro raw).
+- **Verdt å se på**: failsafe, lav cellespenning, svak link, få satellitter, logg som slutter i lufta og skjev motorbelastning, med hopp til tidspunktet.
+- Rekordene i sammendraget kan klikkes, så hopper avspillingen dit.
+- **Video ved siden av kartet**: legg til DVR- eller GoPro-opptaket, finn samme øyeblikk i video og tidslinje, og trykk «Synk her». Videoen følger så avspillingen. Fila blir på maskinen din.
+- Siste logger ligger på startsiden (lagret i nettleseren, høyst 8 filer og 400 MB). Kan slås av under Innstillinger.
+- Appen kan installeres fra nettleseren og starter uten nett. Kartbilder krever nett.
 - Grafene er synkronisert med kartet: klikk i en graf for å hoppe i kartet, og avspillingen vises som en strek i grafene.
 - Hendelsesliste med klikk-for-å-hoppe.
 - Tastatur: mellomrom spiller av/pauser, piltastene hopper 1 s (10 s med Shift), Home/End går til start/slutt, og 1–4 velger kamera.

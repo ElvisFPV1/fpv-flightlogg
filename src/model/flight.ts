@@ -19,6 +19,7 @@ export type SeriesGroup =
   | 'link'
   | 'gps'
   | 'gyro'
+  | 'gyroUnfilt'
   | 'setpoint'
   | 'pid'
   | 'motors'
@@ -187,9 +188,12 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
     return s;
   };
 
+  // blackbox_high_resolution (Betaflight 4.4+) logs gyro, setpoint and rcCommand in tenths
+  const hr = parsed.headers['blackbox_high_resolution'] === '1' ? 0.1 : 1;
+
   // Throttle
   const rcThr = col('rcCommand[3]');
-  add('throttle', 'Gass', '%', 'throttle', rcThr, 0.1, -100);
+  add('throttle', 'Gass', '%', 'throttle', rcThr, 0.1 * hr, -100);
 
   // Battery
   const vbatRaw = col('vbatLatest') ?? col('vbat');
@@ -224,10 +228,14 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
   // Gyro / setpoint / PID / motors / RC
   const axes = ['roll', 'pitch', 'yaw'];
   for (let a = 0; a < 3; a++) {
-    add(`gyro${a}`, `Gyro ${axes[a]}`, '°/s', 'gyro', col(`gyroADC[${a}]`));
+    add(`gyro${a}`, `Gyro ${axes[a]}`, '°/s', 'gyro', col(`gyroADC[${a}]`), hr);
+  }
+  // Before the filters: Betaflight 4.5+, or INAV with GYRO_RAW in the blackbox fields
+  for (let a = 0; a < 3; a++) {
+    add(`gyroUnfilt${a}`, `Ufiltrert ${axes[a]}`, '°/s', 'gyroUnfilt', col(`gyroUnfilt[${a}]`) ?? col(`gyroRaw[${a}]`), hr);
   }
   for (let a = 0; a < 3; a++) {
-    add(`setpoint${a}`, `Setpoint ${axes[a]}`, '°/s', 'setpoint', col(`setpoint[${a}]`) ?? col(`axisRate[${a}]`));
+    add(`setpoint${a}`, `Setpoint ${axes[a]}`, '°/s', 'setpoint', col(`setpoint[${a}]`) ?? col(`axisRate[${a}]`), hr);
   }
   for (let a = 0; a < 3; a++) {
     add(`pidP${a}`, `P ${axes[a]}`, '', 'pid', col(`axisP[${a}]`));
@@ -249,7 +257,7 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
     if (!add(`rpm${m}`, `RPM ${m + 1}`, 'o/min', 'rpm', col(`eRPM[${m}]`), 200 / poles)) break;
   }
   for (let r = 0; r < 4; r++) {
-    add(`rc${r}`, `RC ${['roll', 'pitch', 'yaw', 'gass'][r]}`, '', 'rc', col(`rcCommand[${r}]`));
+    add(`rc${r}`, `RC ${['roll', 'pitch', 'yaw', 'gass'][r]}`, '', 'rc', col(`rcCommand[${r}]`), hr);
   }
 
   // Attitude
@@ -269,7 +277,7 @@ export function buildFlight(parsed: ParsedLog, entry: LogIndexEntry, fileName: s
   } else if (quat.every(Boolean)) {
     attitude = { ...quaternionAttitude(quat as Float64Array[], main.count), source: 'logged' };
   } else {
-    const gyro = [col('gyroADC[0]'), col('gyroADC[1]'), col('gyroADC[2]')];
+    const gyro = [0, 1, 2].map((a) => col(`gyroADC[${a}]`)?.map((v) => v * hr) ?? null);
     const acc = [col('accSmooth[0]'), col('accSmooth[1]'), col('accSmooth[2]')];
     if (gyro.every(Boolean) && acc.every(Boolean)) {
       const acc1G = parseInt(parsed.headers['acc_1G'] ?? '2048', 10) || 2048;

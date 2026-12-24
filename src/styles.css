@@ -1076,6 +1076,9 @@ button.chip.on {
     height: auto;
     min-height: 0;
   }
+  .viewport.compact .view-cell {
+    position: static;
+  }
   .viewport.compact .no-gps {
     position: static;
     display: block;
@@ -1260,13 +1263,419 @@ button.small {
   padding: 2px var(--s2);
   font-size: var(--fs-xs);
 }
+.coord-box {
+  white-space: nowrap;
+}
 .coord-flash {
   color: var(--ok);
   font-size: var(--fs-xs);
 }
 
+/* Map with the pilot's own video beside it */
+.view-cell {
+  position: absolute;
+  inset: 0;
+}
+.viewport.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  height: 62vh;
+}
+.viewport.split .view-cell {
+  position: relative;
+  inset: auto;
+}
+.dvr {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #000;
+  border-left: 1px solid var(--line);
+}
+.dvr header,
+.dvr footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  background: var(--panel);
+  font-size: var(--fs-xs);
+}
+.dvr footer > :first-child {
+  flex: 1 1 160px;
+}
+.dvr-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+button.close {
+  background: transparent;
+  border-color: transparent;
+  padding: var(--s1) var(--s2);
+}
+.dvr-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.dvr-frame video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.dvr-msg {
+  position: absolute;
+  inset: auto 0 40%;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: 44ch;
+  padding: var(--s2) var(--s3);
+  background: var(--overlay);
+  border-radius: var(--r);
+  text-align: center;
+}
+
+/* Under the timeline: charts or analysis */
+.lower-tabs {
+  display: flex;
+  gap: var(--s4);
+  padding: var(--s3) var(--s4) 0;
+}
+.lower-tabs button {
+  padding: 0 0 2px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--muted);
+  font-family: var(--font-head);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.lower-tabs button:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+.lower-tabs button.active {
+  color: var(--text);
+  box-shadow: 0 2px 0 var(--accent);
+}
+.lower-body {
+  position: relative;
+  min-height: 240px;
+}
+.analysis {
+  columns: 2 420px;
+  column-gap: var(--s3);
+  padding: var(--s3) var(--s3) var(--s5);
+}
+.card {
+  break-inside: avoid;
+  margin-bottom: var(--s3);
+  min-width: 0;
+  padding: var(--s3) var(--s4);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.card header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s3);
+  margin-bottom: var(--s2);
+}
+.card h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.card > p {
+  margin: var(--s2) 0 0;
+  max-width: 68ch;
+}
+.analysis-missing {
+  break-inside: avoid;
+}
+.analysis-missing p {
+  margin: 0 0 var(--s1);
+}
+.xy {
+  margin: 0 calc(-1 * var(--s2));
+}
+.xy .u-legend {
+  font-size: var(--fs-xs);
+}
+.xy .u-legend .u-value {
+  font-family: var(--mono);
+}
+.peaks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+}
+.mini,
+.speeds {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+.mini th,
+.mini td,
+.speeds th,
+.speeds td {
+  padding: var(--s1) var(--s2) var(--s1) 0;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.mini th,
+.speeds th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.mini td:not(:first-child),
+.speeds td {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.speeds td:nth-child(2) {
+  width: 50%;
+}
+.bar {
+  display: inline-block;
+  height: 8px;
+  background: var(--raise);
+  border-radius: 0 4px 4px 0;
+  overflow: hidden;
+}
+.speeds .bar {
+  width: calc(100% - 5ch);
+  margin-right: 1ch;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  background: #6b7686;
+  border-radius: 0 4px 4px 0;
+}
+.speeds .best .bar i {
+  background: #c98500;
+}
+.speeds .best td {
+  font-weight: 500;
+}
+.motors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--s3) var(--s6);
+}
+.motors.x {
+  grid-template-columns: 1fr 1fr;
+}
+.motor {
+  display: grid;
+  gap: 3px;
+}
+.motor-v {
+  font-family: var(--mono);
+  font-size: 20px;
+  line-height: 1.1;
+}
+.heat {
+  position: relative;
+  padding: var(--s2) 0 0 48px;
+}
+.heat-y {
+  position: absolute;
+  left: 0;
+  top: 45%;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--muted);
+  transform: rotate(-90deg) translateY(-8px);
+}
+.heat-plot {
+  position: relative;
+  height: 200px;
+  margin-bottom: 22px;
+}
+.heat-plot canvas,
+.heat-plot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.heat-plot svg {
+  pointer-events: none;
+}
+.heat-ty,
+.heat-tx {
+  position: absolute;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.heat-ty {
+  right: calc(100% + 6px);
+  transform: translateY(50%);
+  white-space: nowrap;
+}
+.heat-tx {
+  top: calc(100% + 4px);
+  transform: translateX(-50%);
+}
+.heat-tip {
+  position: absolute;
+  z-index: 1;
+  padding: 2px var(--s2);
+  background: var(--overlay);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(12px, -130%);
+}
+.heat-tip.l {
+  transform: translate(calc(-100% - 12px), -130%);
+}
+.heat-legend {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.heat-scale {
+  font-family: var(--mono);
+}
+.heat-scale i {
+  display: inline-block;
+  width: 80px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1px solid var(--line);
+  background: linear-gradient(90deg, rgb(20 23 28), rgb(66 45 8), rgb(140 92 0), rgb(222 158 8), rgb(255 232 160));
+}
+.heat-rpm::before {
+  content: '';
+  display: inline-block;
+  width: 16px;
+  height: 2px;
+  margin: 0 6px 0 12px;
+  vertical-align: middle;
+  background: #3987e5;
+}
+
+/* Values and times that jump to their moment in the flight */
+button.jump {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 2px;
+  font: inherit;
+  font-family: var(--mono);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+button.jump:hover:not(:disabled) {
+  background: transparent;
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+.findings {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.findings li {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  gap: var(--s2);
+}
+.findings .icon {
+  margin-top: 3px;
+  color: var(--warn);
+}
+.findings .dot {
+  margin: 6px 3px 0;
+  background: var(--muted);
+}
+.findings p {
+  margin: 2px 0 0;
+}
+
+/* Start page: recent logs */
+.recent {
+  margin-bottom: var(--s5);
+  max-width: 520px;
+}
+.recent header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.recent h2 {
+  margin: 0 0 var(--s2);
+}
+.recent ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 260px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+.recent li {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.recent-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  padding: var(--s2) var(--s1);
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+.recent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Phones: touch gestures replace the rotate pad, and the HUD keeps to what fits */
 @media (max-width: 700px) {
+  .viewport.split {
+    display: block;
+    height: auto;
+  }
+  .viewport.split .view-cell {
+    height: 60vh;
+  }
+  .viewport.split.compact .view-cell {
+    height: auto;
+  }
+  .dvr-frame {
+    flex: none;
+    aspect-ratio: 16 / 9;
+  }
+  .snap {
+    display: none;
+  }
   .map-toolbar {
     top: var(--s2);
     left: var(--s2);

@@ -103,6 +103,20 @@ describe('Betaflight 2026.6', () => {
   });
 });
 
+describe('blackbox_high_resolution', () => {
+  test('gyro, setpoint og gass i tideler skaleres ned', () => {
+    const names = ['loopIteration', 'time', 'rcCommand[3]', 'gyroADC[0]', 'gyroUnfilt[0]', 'setpoint[0]'];
+    const main = new GrowableFrames(names, 1);
+    for (let i = 0; i < 10; i++) main.push([i, 1_000_000 + i * 1000, 15000, 1234, 1300, 2000]);
+    const get = (hr: string) => {
+      const f = buildFlight(fakeLog({ main, headers: { blackbox_high_resolution: hr } }), entry, 'x');
+      return ['throttle', 'gyro0', 'gyroUnfilt0', 'setpoint0'].map((k) => Math.round(f.series.find((s) => s.key === k)!.values[0] * 10) / 10);
+    };
+    expect(get('1')).toEqual([50, 123.4, 130, 200]);
+    expect(get('0')).toEqual([1400, 1234, 1300, 2000]);
+  });
+});
+
 const berlin = new URL('../../testlogger/inav-3.0.1_gps_berlin_LOG00004.TXT', import.meta.url);
 withLogs(existsSync(berlin), 'INAV 3.0.1: ekte flytur', () => {
   test('RTH, MANUAL og fly gjenkjennes riktig', () => {

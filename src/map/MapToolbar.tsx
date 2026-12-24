@@ -28,13 +28,14 @@ const SLIDER_SPAN = 100; // m each way from 0, widened when the value goes beyon
 interface Props {
   flight: Flight;
   craftKind: Flight['craftKind'];
+  onSnapshot: () => void;
   onZoomRoute: () => void;
   /** Switch altitude source (or re-apply the current one) and put the route start on the ground */
   onGround: (source: AltitudeSource) => void;
 }
 
 /** Camera mode, altitude source + height slider up front; route colouring behind "Visning". */
-export function MapToolbar({ flight, craftKind, onZoomRoute, onGround }: Props) {
+export function MapToolbar({ flight, craftKind, onSnapshot, onZoomRoute, onGround }: Props) {
   const s = useSettings();
   const baro = hasBaro(flight);
   const [open, setOpen] = useState(false);
@@ -103,6 +104,9 @@ export function MapToolbar({ flight, craftKind, onZoomRoute, onGround }: Props) 
         </button>
       </div>
 
+      <button className="ghost snap" onClick={onSnapshot} title="Lagre kartet som bilde (PNG)">
+        Ta bilde
+      </button>
       <div className="view-menu" ref={ref}>
         <button className={`ghost${open ? ' on' : ''}`} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((o) => !o)}>
           Visning <span className="muted">· farge: {colorLabel.toLowerCase()}</span>

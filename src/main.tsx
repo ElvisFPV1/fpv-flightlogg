@@ -18,6 +18,11 @@ declare global {
 }
 window.CESIUM_BASE_URL = CESIUM_BASE_URL;
 
+// Works offline and can be installed as an app. Waits until the page is shown, since it fetches all of the app
+if (import.meta.env.PROD && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  window.addEventListener('load', () => setTimeout(() => navigator.serviceWorker.register('./sw.js').catch(() => {}), 2000));
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

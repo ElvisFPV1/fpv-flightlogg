@@ -23,6 +23,10 @@ export interface Settings {
   /** Translucent wall from the route down to the ground */
   showCurtain: boolean;
   chartGroups: string[];
+  /** What is shown under the timeline */
+  lowerView: 'charts' | 'analysis';
+  /** Keep opened logs in this browser for the list on the start page */
+  keepRecent: boolean;
   /** Drone/plane chosen by the user, per craft (see model/craftKind.ts) */
   craftOverrides: Record<string, 'quad' | 'plane'>;
 }
@@ -42,6 +46,8 @@ const DEFAULTS: Settings = {
   showGroundTrack: true,
   showCurtain: false,
   chartGroups: ['altitude', 'speed', 'throttle', 'battery'],
+  lowerView: 'charts',
+  keepRecent: true,
   craftOverrides: {},
 };
 

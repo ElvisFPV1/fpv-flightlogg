@@ -3,6 +3,8 @@ import type { LogIndexEntry } from '../parser/parser';
 import type { Flight } from '../model/flight';
 import type { WorkerRequest, WorkerResponse } from '../worker/parse.worker';
 import { playback } from '../state/playback';
+import { fileId, recent } from '../state/recent';
+import { getSettings } from '../state/settings';
 import { isSupportedLogName, SUPPORTED_LOG_TEXT } from './fileTypes';
 
 export interface LoaderState {
@@ -21,6 +23,7 @@ export function useLogLoader() {
   const workerRef = useRef<Worker | null>(null);
   /** Number of the newest request; answers to older ones are dropped */
   const seq = useRef(0);
+  const fileRef = useRef<File | null>(null);
   const [state, setState] = useState<LoaderState>(EMPTY);
 
   const send = useCallback((m: WorkerRequest, transfer: Transferable[] = []) => workerRef.current?.postMessage(m, transfer), []);
@@ -42,9 +45,12 @@ export function useLogLoader() {
       if (msg.id !== seq.current) return;
       if (msg.type === 'index') {
         setState((s) => ({ ...s, fileName: msg.name, entries: msg.entries, busy: null, error: null }));
+        // Saved only once it turned out to be a log
+        if (fileRef.current && getSettings().keepRecent) recent.add(fileRef.current, msg.entries.length);
         // Pick automatically when there is only one flight
         if (msg.entries.length === 1) select(0);
       } else if (msg.type === 'flight') {
+        if (fileRef.current && getSettings().keepRecent) recent.describe(fileId(fileRef.current), msg.flight);
         playback.reset(msg.flight.duration);
         setState((s) => ({ ...s, flight: msg.flight, busy: null, error: null }));
       } else {
@@ -78,6 +84,7 @@ export function useLogLoader() {
         return;
       }
       const id = ++seq.current;
+      fileRef.current = file;
       playback.pause();
       setState({ ...EMPTY, fileName: file.name, busy: `Leser ${file.name} …` });
       try {

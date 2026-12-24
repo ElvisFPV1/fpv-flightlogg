@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { fmtDist, fmtNum, fmtTime } from '../src/ui/format';
 import { craftKey, resolveCraftKind } from '../src/model/craftKind';
+import { overflow } from '../src/state/recent';
 import type { Flight } from '../src/model/flight';
 
 describe('formatering', () => {
@@ -17,6 +18,15 @@ describe('formatering', () => {
     expect(fmtNum(null)).toBe('–');
     expect(fmtDist(999.7)).toBe('1,00 km');
     expect(fmtDist(12.3)).toBe('12 m');
+  });
+});
+
+describe('siste logger', () => {
+  test('de eldste ryker når det blir for mange eller for mye', () => {
+    const r = (id: string, size: number, openedAt: number) => ({ id, size, openedAt });
+    expect(overflow([r('a', 1, 1), r('b', 1, 3), r('c', 1, 2)], 2, 100)).toEqual(['a']);
+    expect(overflow([r('a', 60, 1), r('b', 60, 2), r('c', 30, 3)], 9, 100)).toEqual(['a']);
+    expect(overflow([r('a', 60, 1)], 9, 100)).toEqual([]);
   });
 });
 

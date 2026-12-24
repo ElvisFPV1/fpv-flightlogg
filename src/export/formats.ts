@@ -5,6 +5,8 @@
 import { zipSync, strToU8 } from 'fflate';
 import type { Flight } from '../model/flight';
 import { interpAt } from '../model/math';
+import { sampleFlight } from '../model/sample';
+import { fmtDist, fmtNum, fmtTime } from '../ui/format';
 
 export const FALLBACK_START = '2000-01-01T00:00:00Z';
 
@@ -249,4 +251,29 @@ function rawCsv(f: Flight): string {
 
 function csvCell(s: string) {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** 12345.678 s -> 03:25:45,678 */
+function srtTime(s: number) {
+  const ms = Math.max(0, Math.round(s * 1000));
+  const p = (v: number, n = 2) => String(v).padStart(n, '0');
+  return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+}
+
+/**
+ * Telemetry as subtitles for the DVR or GoPro video. `videoStart` is the flight time (s) at the first video frame;
+ * it is negative when the recording started before arming.
+ */
+export function toSrt(f: Flight, videoStart = 0, step = 0.5): string {
+  const cues: string[] = [];
+  const first = Math.max(0, videoStart);
+  for (let t = first; t < f.duration; t += step) {
+    const s = sampleFlight(f, t);
+    const alt = s.altRel ?? s.baroAlt;
+    const line1 = [s.speed != null && fmtNum(s.speed * 3.6, 0, 'km/t'), alt != null && fmtNum(alt, 0, 'm'), s.distHome != null && fmtDist(s.distHome)];
+    const line2 = [s.vbat != null && fmtNum(s.vbat, 1, 'V'), s.current != null && fmtNum(s.current, 0, 'A'), s.mah != null && fmtNum(s.mah, 0, 'mAh'), s.mode, fmtTime(t, 0)];
+    const text = [line1, line2].map((l) => l.filter(Boolean).join('  ')).filter(Boolean);
+    cues.push(`${cues.length + 1}\n${srtTime(t - videoStart)} --> ${srtTime(Math.min(t + step, f.duration) - videoStart)}\n${text.join('\n')}\n`);
+  }
+  return cues.join('\n');
 }

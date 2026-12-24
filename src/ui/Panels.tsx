@@ -4,7 +4,11 @@ import { EVENT_COLORS } from './eventColors';
 import { playback } from '../state/playback';
 import { BUILTIN_ION_TOKEN, ionTokenOf, updateSettings, useSettings, type BaseLayer } from '../state/settings';
 import { fmtDist, fmtNum, fmtTime, FW_NAMES, fmtDate } from './format';
-import { csvColumns, toCsv, toGeoJson, toGpx, toKml, toKmz, FALLBACK_START } from '../export/formats';
+import { csvColumns, toCsv, toGeoJson, toGpx, toKml, toKmz, toSrt, FALLBACK_START } from '../export/formats';
+import { findings, recordTimes } from '../analysis/insights';
+import { useDvr } from '../state/dvr';
+import { recent } from '../state/recent';
+import { dvrStartText } from './DvrView';
 import { VideoExport } from './VideoExport';
 import { WarnIcon } from './icons';
 
@@ -19,31 +23,33 @@ export function SummaryPanel({ flight }: { flight: Flight }) {
   const s = flight.summary;
   const dash = '–';
   const kmh = (v: number | null | undefined) => (v != null ? fmtNum(v * 3.6, 0, 'km/t') : dash);
-  const groups: [string, [string, string][]][] = [
+  const at = useMemo(() => recordTimes(flight), [flight]);
+  const remarks = useMemo(() => findings(flight), [flight]);
+  const groups: [string, [name: string, value: string, time?: number][]][] = [
     [
       'Fart',
       [
-        ['Maks', kmh(s.maxSpeed)],
+        ['Maks', kmh(s.maxSpeed), at.maxSpeed],
         ['Snitt i bevegelse', kmh(s.avgSpeed)],
       ],
     ],
     [
       'Høyde og avstand',
       [
-        ['Maks over hjem', fmtNum(s.maxAltRel, 0, 'm')],
+        ['Maks over hjem', fmtNum(s.maxAltRel, 0, 'm'), at.maxAlt],
         ['Maks over havet', fmtNum(s.maxAltMsl, 0, 'm')],
-        ['Lengst fra hjem', fmtDist(s.maxDistHome)],
+        ['Lengst fra hjem', fmtDist(s.maxDistHome), at.maxDist],
       ],
     ],
     [
       'Batteri',
       [
         ['Pakke', s.cells ? `${s.cells}S, start ${fmtNum(s.maxVoltage, 2, 'V')}` : dash],
-        ['Laveste spenning', s.minVoltage != null ? `${fmtNum(s.minVoltage, 2, 'V')}${s.cells ? ` · ${fmtNum(s.minVoltage / s.cells, 2)} V/celle` : ''}` : dash],
+        ['Laveste spenning', s.minVoltage != null ? `${fmtNum(s.minVoltage, 2, 'V')}${s.cells ? ` · ${fmtNum(s.minVoltage / s.cells, 2)} V/celle` : ''}` : dash, at.minVoltage],
         ['Forbruk', s.mAhUsed ? `${fmtNum(s.mAhUsed, 0, 'mAh')}${s.energyWh ? ` · ${fmtNum(s.energyWh, 1, 'Wh')}` : ''}` : dash],
         ['Forbruk per km', fmtNum(s.mAhPerKm, 0, 'mAh')],
         ['Snittstrøm', fmtNum(s.avgCurrent, 1, 'A')],
-        ['Maks strøm', s.maxCurrent ? fmtNum(s.maxCurrent, 0, 'A') : dash],
+        ['Maks strøm', s.maxCurrent ? fmtNum(s.maxCurrent, 0, 'A') : dash, at.maxCurrent],
       ],
     ],
     ['Tid per flymodus', timePerMode(flight).map(([label, t]) => [label, fmtTime(t, 0)])],
@@ -75,6 +81,30 @@ export function SummaryPanel({ flight }: { flight: Flight }) {
           </div>
         )}
       </div>
+      {remarks.length > 0 && (
+        <section>
+          <h3>Verdt å se på</h3>
+          <ul className="findings">
+            {remarks.map((r, i) => (
+              <li key={i} className={r.level}>
+                {r.level === 'warn' ? <WarnIcon /> : <span className="dot" />}
+                <div>
+                  {r.text}
+                  {r.t != null && (
+                    <>
+                      {' '}
+                      <button className="jump" onClick={() => playback.seek(r.t!)}>
+                        {fmtTime(r.t, 0)}
+                      </button>
+                    </>
+                  )}
+                  <p className="muted small">{r.hint}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {groups.map(([title, rows]) => {
         const shown = rows.filter(([, v]) => v !== dash);
         if (!shown.length) return null;
@@ -83,10 +113,18 @@ export function SummaryPanel({ flight }: { flight: Flight }) {
             <h3>{title}</h3>
             <table className="stats">
               <tbody>
-                {shown.map(([k, v]) => (
+                {shown.map(([k, v, t]) => (
                   <tr key={k}>
                     <td>{k}</td>
-                    <td>{v}</td>
+                    <td>
+                      {t != null ? (
+                        <button className="jump" onClick={() => playback.seek(t)} title={`Hopp til ${fmtTime(t)}`}>
+                          {v}
+                        </button>
+                      ) : (
+                        v
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -156,6 +194,8 @@ export function ExportPanel({ flight }: { flight: Flight }) {
     }
   };
   const gps = !!flight.gps;
+  const video = useDvr();
+  const start = video?.start;
   return (
     <div className="panel">
       <h3>Rute</h3>
@@ -170,6 +210,17 @@ export function ExportPanel({ flight }: { flight: Flight }) {
         <button disabled={!gps} onClick={() => run(() => download(`${base}.geojson`, toGeoJson(flight), 'application/geo+json'))}>GeoJSON</button>
       </div>
       <p className="muted small">KML/KMZ har animert gx:Track for Google Earth. Høyder er GPS-høyde (moh.).</p>
+
+      <h3>Telemetri som undertekst (SRT)</h3>
+      <p className="muted small">
+        Fart, høyde, avstand, batteri og modus som undertekster til DVR- eller GoPro-opptaket.{' '}
+        {start != null
+          ? `Tidene følger «${video!.name}», som ${dvrStartText(start)}.`
+          : 'Tidene regnes fra loggstart. Legg til og synk videoen ved tidslinja først, så passer de til opptaket.'}
+      </p>
+      <div className="btn-row">
+        <button onClick={() => run(() => download(`${start != null ? video!.name.replace(/\.[^.]+$/, '') : base}.srt`, toSrt(flight, start ?? 0), 'application/x-subrip'))}>SRT</button>
+      </div>
 
       <h3>CSV</h3>
       {flight.firmwareType !== 'ardupilot' && (
@@ -260,6 +311,18 @@ export function SettingsPanel() {
         FPV-kameravinkel
         <input type="range" min={0} max={60} value={s.fpvUptilt} onChange={(e) => updateSettings({ fpvUptilt: Number(e.target.value) })} />
         {s.fpvUptilt}°
+      </label>
+      <h3>Lagring</h3>
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={s.keepRecent}
+          onChange={(e) => {
+            updateSettings({ keepRecent: e.target.checked });
+            if (!e.target.checked) recent.clear();
+          }}
+        />{' '}
+        Husk de siste loggene på startsiden
       </label>
       <p className="muted small">Alt kjører lokalt i nettleseren. Loggfiler lastes aldri opp. Karttiles hentes fra valgt kartleverandør.</p>
     </div>

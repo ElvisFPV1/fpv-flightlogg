@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Flight, FlightEvent, FlightEventKind } from '../model/flight';
 import { EVENT_COLORS } from './eventColors';
 import { playback } from '../state/playback';
+import { dvr, useDvr } from '../state/dvr';
 import { fmtTime } from './format';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
@@ -44,6 +45,8 @@ export function Timeline({ flight }: { flight: Flight }) {
   const timeRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
   const dur = flight.duration;
+  const video = useDvr();
+  const videoRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const update = (t: number) => {
@@ -126,6 +129,23 @@ export function Timeline({ flight }: { flight: Flight }) {
         </div>
       </div>
       <span className="time" ref={timeRef} />
+      {!video && (
+        <button className="small add-video" onClick={() => videoRef.current?.click()} title="Vis DVR- eller GoPro-opptaket ved siden av, i takt med loggen">
+          Legg til video
+        </button>
+      )}
+      <input
+        ref={videoRef}
+        type="file"
+        accept="video/*,.mkv,.ts"
+        hidden
+        aria-label="Video fra flyturen"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) dvr.open(f);
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 }
